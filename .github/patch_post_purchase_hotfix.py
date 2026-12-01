@@ -2126,3 +2126,368 @@ print("PATCH V1.2.85 NATIVE FHD + 2K COORDINATE AUDIT COMPLETE")
 
 
 # === END v1.2.83 PHONE + CHANGED-CARD OCR PATCH ===
+
+
+
+# === BEGIN v1.2.86 ADAPTIVE AUTO-REFRESH RECOVERY ===
+# Root cause addressed: after ESC the browser/tablet UI can transition more slowly
+# than the previous 400 ms wait. The old 12-second market gate then stopped the whole
+# scanner. Release ESC, allow the UI to settle, and retry navigation instead of exiting.
+p, data = read("main.py")
+
+
+def _v1286_replace_once(data, before, after, label):
+    count = data.count(before)
+    if count == 0 and after in data:
+        print(f"ALREADY SET v1.2.86 {label}")
+        return data
+    if count != 1:
+        raise RuntimeError(f"v1.2.86 refused ambiguous patch for {label}: {count} matches")
+    print(f"PATCHED v1.2.86 {label}")
+    return data.replace(before, after, 1)
+
+
+# Give both normal and post-purchase refresh transitions 1.1 seconds after ESC.
+data = _v1286_replace_once(
+    data,
+    "sequence_id, 'ESC', lambda: self._auto_refresh_send_key(sequence_id, 0x1B), 400,",
+    "sequence_id, 'ESC — закрити Маркет і дочекатися переходу', lambda: self._auto_refresh_send_key(sequence_id, 0x1B), 1100,",
+    "increase initial ESC-to-tablet settle time to 1100 ms"
+)
+data = _v1286_replace_once(
+    data,
+    "sequence_id, 'ESC — початок планшетного оновлення після покупки',\n            lambda seq=sequence_id: self._auto_refresh_send_key(seq, 0x1B), 400,",
+    "sequence_id, 'ESC — закрити Маркет перед планшетним оновленням',\n            lambda seq=sequence_id: self._auto_refresh_send_key(seq, 0x1B), 1100,",
+    "increase post-purchase ESC-to-tablet settle time to 1100 ms"
+)
+
+# Let the tablet lock screen, Market app and Transport tab settle more reliably.
+data = _v1286_replace_once(
+    data,
+    "sequence_id, 'стрілка вниз — відкрити планшет',\n            lambda: self._auto_refresh_send_key(sequence_id, 0x28), 600,",
+    "sequence_id, 'стрілка вниз — відкрити планшет',\n            lambda: self._auto_refresh_send_key(sequence_id, 0x28), 900,",
+    "increase tablet-open wait to 900 ms"
+)
+data = _v1286_replace_once(
+    data,
+    "sequence_id, 'клік по екрану блокування',\n            lambda: self._auto_refresh_click_fraction(sequence_id, 0.50, 0.50), 500,",
+    "sequence_id, 'клік по екрану блокування',\n            lambda: self._auto_refresh_click_fraction(sequence_id, 0.50, 0.50), 800,",
+    "increase tablet-unlock wait to 800 ms"
+)
+data = _v1286_replace_once(
+    data,
+    "sequence_id, 'відкрити застосунок «Маркет»',\n            lambda: self._auto_refresh_click_fraction(sequence_id, 0.300, 0.255), 1100,",
+    "sequence_id, 'відкрити застосунок «Маркет»',\n            lambda: self._auto_refresh_click_fraction(sequence_id, 0.300, 0.255), 1500,",
+    "increase Market app load wait to 1500 ms"
+)
+data = _v1286_replace_once(
+    data,
+    "sequence_id, 'вибрати «Транспорт» у лівому меню',\n            lambda: self._auto_refresh_click_fraction(sequence_id, 0.040, 0.178), 1200,",
+    "sequence_id, 'вибрати «Транспорт» у лівому меню',\n            lambda: self._auto_refresh_click_fraction(sequence_id, 0.040, 0.178), 1600,",
+    "increase Transport tab load wait to 1600 ms"
+)
+
+recovery_methods = r'''    def _queue_auto_refresh_gate_recovery(self, state, probe):
+        """Keep continuous scan alive and retry tablet navigation when the grid gate times out."""
+        if not (self._auto_refresh_in_progress and self.running and self._continuous_scan_requested):
+            return False
+
+        attempt = int(getattr(self, '_auto_refresh_recovery_attempts', 0)) + 1
+        self._auto_refresh_recovery_attempts = attempt
+        state = str(state or 'unknown')
+        score = (probe or {}).get('market_score') or {}
+
+        if state == 'detail':
+            mode = 'back'
+        elif state == 'confirm':
+            mode = 'confirm'
+        elif state == 'market':
+            mode = 'gate'
+        elif state == 'not_foreground':
+            mode = 'wait_focus'
+        else:
+            # The first retry is DOWN-first: do not press ESC again if it already closed
+            # the marketplace. Every second retry uses ESC-first to leave a stuck pause/menu
+            # state; this alternation avoids endlessly toggling Escape on every retry.
+            mode = 'down' if attempt % 2 == 1 else 'escape'
+
+        delay_ms = min(15000, 1500 + attempt * 1500)
+        self._resume_scan_after_action = False
+        self._resume_market_wait_started = 0.0
+        self._resume_market_good_frames = 0
+        self._resume_market_good_since = None
+        self._resume_market_last_frame_token = None
+        self._resume_market_last_state_logged = ''
+        self._resume_market_back_attempted = False
+        self._resume_market_cancel_attempts = 0
+        self._resume_market_cancel_last_attempt_at = 0.0
+        self._resume_market_confirm_started_at = 0.0
+        self._resume_market_confirm_good_frames = 0
+        self._resume_market_confirm_last_frame_token = None
+        self._resume_market_unknown_after_confirm_started_at = 0.0
+        self._resume_market_unknown_after_confirm_good_frames = 0
+        self._resume_market_unknown_after_confirm_last_frame_token = None
+        self._resume_market_modal_absence_confirmed = False
+        self._resume_market_target_hwnd = self._auto_refresh_target_hwnd
+        self._resume_market_screen_size = tuple(self._auto_refresh_screen_size or self._physical_screen_size())
+        self.timer.stop()
+        self.auto_refresh_timer.stop()
+        self.once_btn.setEnabled(False)
+        self.state.setText('● ВІДНОВЛЕННЯ МАРКЕТУ…')
+
+        self._auto_refresh_sequence_id += 1
+        sequence_id = self._auto_refresh_sequence_id
+        self.logline(
+            f'AUTO-REFRESH RECOVERY: за 12 с не підтверджено сітку Транспорту '
+            f'(state={state}, grid={score.get("image_like_cells", 0)}/15 thumbnails, '
+            f'{score.get("footer_like_cells", 0)}/15 footers). '
+            f'Безперервний режим НЕ зупиняю; спроба {attempt}, режим={mode}, '
+            f'повтор через {delay_ms/1000:.1f} с. OCR на невідомому екрані не запускається.'
+        )
+        QTimer.singleShot(
+            delay_ms,
+            lambda seq=sequence_id, retry_mode=mode: self._auto_refresh_retry_gate_navigation(seq, retry_mode)
+        )
+        return True
+
+    def _auto_refresh_retry_gate_navigation(self, sequence_id, mode):
+        """Retry one safe navigation route without ending the continuous scan session."""
+        if (sequence_id != self._auto_refresh_sequence_id or not self._auto_refresh_in_progress
+                or not self.running or not self._continuous_scan_requested):
+            return
+
+        target = self._auto_refresh_target_hwnd
+        if target in (None, 0, '0'):
+            self.logline('AUTO-REFRESH RECOVERY: цільове вікно ще не визначене; повторю перевірку через 3 с без кліків.')
+            QTimer.singleShot(3000, lambda seq=sequence_id, m=mode: self._auto_refresh_retry_gate_navigation(seq, m))
+            return
+
+        current_size = tuple(self._physical_screen_size())
+        expected_size = tuple(self._auto_refresh_screen_size or ())
+        if current_size != expected_size:
+            self._abort_auto_refresh_sequence(
+                f'розмір екрана змінився під час відновлення ({expected_size} → {current_size}); безпечні кліки не виконувалися'
+            )
+            return
+
+        if not self._foreground_matches_game_target(int(target)):
+            self.logline('AUTO-REFRESH RECOVERY: гра не на передньому плані; чекаю її повернення, без клавіш і кліків.')
+            QTimer.singleShot(3000, lambda seq=sequence_id, m=mode: self._auto_refresh_retry_gate_navigation(seq, m))
+            return
+
+        if not self._auto_refresh_context_is_safe(sequence_id):
+            self.logline('AUTO-REFRESH RECOVERY: контекст ще не безпечний; повторна перевірка через 2 с.')
+            QTimer.singleShot(2000, lambda seq=sequence_id, m=mode: self._auto_refresh_retry_gate_navigation(seq, m))
+            return
+
+        if mode == 'wait_focus':
+            # Focus has returned; check the market gate again before sending any new action.
+            self._auto_refresh_begin_market_gate(sequence_id)
+            return
+        if mode == 'gate':
+            self._auto_refresh_begin_market_gate(sequence_id)
+            return
+        if mode == 'confirm':
+            # Re-run the existing visual modal gate; it can retry Cancel only when the CTA is seen.
+            self._resume_scan_after_action = True
+            self._resume_market_wait_started = 0.0
+            self._resume_market_last_state_logged = ''
+            QTimer.singleShot(300, self._resume_continuous_scan_after_action)
+            return
+        if mode == 'back':
+            self.logline('AUTO-REFRESH RECOVERY: сторінка деталей усе ще відкрита; повторюю тільки кнопку «Назад», без ESC.')
+            self._auto_refresh_run_step(
+                sequence_id, 'повторний клік «Назад» зі сторінки деталей',
+                lambda seq=sequence_id: self._auto_refresh_click_fraction(seq, 320/1920, 42/1080),
+                1000, self._auto_refresh_begin_market_gate
+            )
+            return
+        if mode == 'escape':
+            self.logline('AUTO-REFRESH RECOVERY: повторний маршрут ESC → планшет; ESC відпускається, очікування 1100 мс перед наступною дією.')
+            self._auto_refresh_run_step(
+                sequence_id, 'ESC recovery — вийти зі стану меню',
+                lambda seq=sequence_id: self._auto_refresh_send_key(seq, 0x1B),
+                1100, self._auto_refresh_open_tablet
+            )
+            return
+
+        # Default recovery is DOWN-first. This is important when the previous ESC already
+        # closed the Market: never re-open the pause menu on every timeout.
+        self.logline('AUTO-REFRESH RECOVERY: повторюю з ↓ без додаткового ESC, щоб не зациклитися в Escape.')
+        self._auto_refresh_open_tablet(sequence_id)
+
+'''
+gate_anchor = "    def _auto_refresh_begin_market_gate(self, sequence_id):\n"
+if "def _queue_auto_refresh_gate_recovery(self, state, probe):" not in data:
+    if data.count(gate_anchor) != 1:
+        raise RuntimeError(f"Cannot safely insert adaptive auto-refresh recovery methods: {data.count(gate_anchor)} anchors")
+    data = data.replace(gate_anchor, recovery_methods + gate_anchor, 1)
+    print("ADDED v1.2.86 adaptive auto-refresh recovery methods")
+else:
+    print("ALREADY SET v1.2.86 adaptive auto-refresh recovery methods")
+
+# Hook the existing 12-second gate timeout before its old code stops continuous scanning.
+timeout_anchor = (
+    "        if waited >= 12.0:\n"
+    "            was_auto_refresh = bool(self._auto_refresh_in_progress)\n"
+    "            self._resume_scan_after_action = False\n"
+)
+timeout_replacement = (
+    "        if waited >= 12.0:\n"
+    "            was_auto_refresh = bool(self._auto_refresh_in_progress)\n"
+    "            if was_auto_refresh and self._queue_auto_refresh_gate_recovery(state, probe):\n"
+    "                return\n"
+    "            self._resume_scan_after_action = False\n"
+)
+data = _v1286_replace_once(
+    data, timeout_anchor, timeout_replacement,
+    "retry auto-refresh when Transport grid is not found instead of stopping the scan"
+)
+
+# Reset recovery count after a fresh market grid is confirmed or a new periodic refresh starts.
+data = _v1286_replace_once(
+    data,
+    "        self._auto_refresh_in_progress = True\n        self._auto_refresh_target_hwnd = target\n",
+    "        self._auto_refresh_in_progress = True\n        self._auto_refresh_recovery_attempts = 0\n        self._auto_refresh_target_hwnd = target\n",
+    "reset retry counter when starting a new normal refresh"
+)
+data = _v1286_replace_once(
+    data,
+    "        completed_auto_refresh = bool(self._auto_refresh_in_progress)\n        self._auto_refresh_in_progress = False\n",
+    "        completed_auto_refresh = bool(self._auto_refresh_in_progress)\n        if completed_auto_refresh:\n            self._auto_refresh_recovery_attempts = 0\n        self._auto_refresh_in_progress = False\n",
+    "reset retry counter after market grid is confirmed"
+)
+
+# Update title, startup log, builder release guard, and metadata.
+data = _v1286_replace_once(
+    data,
+    "self.setWindowTitle('NG Market Scanner v1.2.85 — NATIVE FHD + 2K COORDINATE AUDIT / Full HD / 2K')",
+    "self.setWindowTitle('NG Market Scanner v1.2.86 — ADAPTIVE ESC + MARKET RECOVERY / Full HD / 2K')",
+    "set v1.2.86 application title"
+)
+old_startup = "self.logline('NG Market Scanner v1.2.85 — COORDINATE AUDIT ЗА НАТИВНИМИ СКРИНШОТАМИ 1919×1079 І БАЗОЮ 1920×1080. Перевірені кліки: DETAIL_BUY=(1484,1005), FINAL_CONFIRM=(850,716), BACK_MARKET=(320,42); на 2K: (1979,1340), (1133,955), (427,56). CARD_CLICK залишається динамічним за карткою. Збережено паузи 4 с, оновлення через планшет → Маркет → Транспорт, OCR змінених полів і відновлення після телефона. Швидкий ланцюжок покупки не змінено. Зупинка Ctrl+Alt+F8.')"
+new_startup = "self.logline('NG Market Scanner v1.2.86 — ADAPTIVE ESC + MARKET RECOVERY. Координати FHD/2K та швидкий ланцюжок покупки без змін. Після ESC чекаю 1100 мс; кнопки планшета/Маркету/Транспорту мають довші інтервали. Якщо сітка не знайдена за 12 с, сканер не завершує безперервний режим: пробує DOWN-first, а потім ESC-first з паузою, чекає повернення фокуса й не запускає OCR на невідомому екрані. Збережено 4-секундні паузи, OCR змінених полів і телефонний recovery. Зупинка Ctrl+Alt+F8.')"
+data = _v1286_replace_once(data, old_startup, new_startup, "update startup diagnostic for adaptive recovery")
+write(p, data)
+
+for rel, contents in (
+    ("VERSION", "1.2.86\n"),
+    ("docs/release/VERSION.txt", "NG Market Scanner v1.2.86 — ADAPTIVE ESC + MARKET RECOVERY\n"),
+):
+    path = root / rel
+    if path.is_file():
+        path.write_text(contents, encoding="utf-8", newline="\n")
+
+release_note = root / "docs" / "release" / "AUTO_REFRESH_RECOVERY_v1.2.86_UA.txt"
+release_note.parent.mkdir(parents=True, exist_ok=True)
+release_note.write_text(
+    "NG Market Scanner v1.2.86 — відновлення після зависання на Escape\n\n"
+    "Виправлення: попередній маршрут відпускав ESC, але чекав лише 400 мс, після чого відправляв ↓ і кліки планшета. "
+    "Якщо інтерфейс затримувався, 12-секундний gate завершував безперервний скан.\n\n"
+    "Зміни:\n"
+    "• Після ESC — 1100 мс очікування на вихід із Маркету/меню.\n"
+    "• Планшет — 900 мс; розблокування — 800 мс; Маркет — 1500 мс; Транспорт — 1600 мс.\n"
+    "• Якщо вкладку Транспорт не підтверджено за 12 с, сканер не вимикає безперервний режим: зберігає паузу OCR та пробує відновлення повторно.\n"
+    "• Повторні спроби чергують DOWN-first (без повторного ESC) і ESC-first, щоб не зациклитися на Escape.\n"
+    "• Якщо фокус гри втрачено, сканер чекає без клавіш/кліків; якщо змінилася роздільність — відмовляється від небезпечних кліків.\n"
+    "• Для сторінки деталей повторюється тільки «Назад»; для підтвердження повторно використовується наявна перевірка «Скасувати».\n\n"
+    "Збережено координати FHD/2K, OCR/cache, green-only швидкий ланцюжок покупки, телефонний recovery та 4-секундні паузи після покупки.\n",
+    encoding="utf-8",
+    newline="\n"
+)
+
+# Update the official build guard.
+p, build_data = read("build_single_exe_internal.bat")
+build_data = _v1286_replace_once(
+    build_data,
+    'findstr /C:"NG Market Scanner v1.2.85" main.py >nul',
+    'findstr /C:"NG Market Scanner v1.2.86" main.py >nul',
+    "accept v1.2.86 source title in official EXE builder"
+)
+build_data = _v1286_replace_once(
+    build_data,
+    "echo [ERROR] Main source is not the v1.2.85 native Full HD and 2K coordinate-audit release.",
+    "echo [ERROR] Main source is not the v1.2.86 adaptive Escape and market-recovery release.",
+    "update official builder diagnostic"
+)
+write(p, build_data)
+
+# Keep release-contract tests aligned with the new version and add focused recovery tests.
+p, title_test = read("tests/test_v1259_parallel_detail_fastpath.py")
+title_test = _v1286_replace_once(
+    title_test,
+    "setWindowTitle('NG Market Scanner v1.2.85 — NATIVE FHD + 2K COORDINATE AUDIT",
+    "setWindowTitle('NG Market Scanner v1.2.86 — ADAPTIVE ESC + MARKET RECOVERY",
+    "update expected app title in release-contract test"
+)
+write(p, title_test)
+
+p, post_purchase_test = read("tests/test_v1284_post_purchase_4s_tablet_refresh.py")
+post_purchase_test = _v1286_replace_once(
+    post_purchase_test,
+    "NG Market Scanner v1.2.85",
+    "NG Market Scanner v1.2.86",
+    "keep four-second regression test tied to current release"
+)
+write(p, post_purchase_test)
+
+test_path = root / "tests" / "test_v1286_adaptive_auto_refresh_recovery.py"
+test_path.write_text(r'''import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+
+class AdaptiveAutoRefreshRecoveryTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.main = (ROOT / "main.py").read_text(encoding="utf-8")
+        cls.actions = (ROOT / "scanner_actions.py").read_text(encoding="utf-8")
+        cls.core = (ROOT / "scanner_core.py").read_text(encoding="utf-8")
+
+    def test_gate_timeout_retries_before_legacy_stop_branch(self):
+        timeout = self.main.index("if waited >= 12.0:")
+        retry = self.main.index("self._queue_auto_refresh_gate_recovery(state, probe)", timeout)
+        stop = self.main.index("self.running = False", timeout)
+        self.assertLess(retry, stop)
+        self.assertIn("if was_auto_refresh and self._queue_auto_refresh_gate_recovery(state, probe):", self.main)
+
+    def test_retry_alternates_down_first_and_escape_first(self):
+        self.assertIn("mode = 'down' if attempt % 2 == 1 else 'escape'", self.main)
+        self.assertIn("self._auto_refresh_open_tablet(sequence_id)", self.main)
+        self.assertIn("ESC recovery — вийти зі стану меню", self.main)
+        self.assertIn("Безперервний режим НЕ зупиняю", self.main)
+
+    def test_focus_and_resolution_checks_remain_before_retry_clicks(self):
+        nav = self.main[self.main.index("def _auto_refresh_retry_gate_navigation("):
+                         self.main.index("def _auto_refresh_begin_market_gate(")]
+        self.assertIn("_foreground_matches_game_target", nav)
+        self.assertIn("_physical_screen_size()", nav)
+        self.assertIn("_abort_auto_refresh_sequence", nav)
+        self.assertIn("без клавіш і кліків", nav)
+
+    def test_esc_and_tablet_transitions_have_longer_waits(self):
+        self.assertIn("0x1B), 1100,", self.main)
+        self.assertIn("0x28), 900,", self.main)
+        self.assertIn("0.50, 0.50), 800,", self.main)
+        self.assertIn("0.300, 0.255), 1500,", self.main)
+        self.assertIn("0.040, 0.178), 1600,", self.main)
+
+    def test_fhd_2k_coordinates_and_four_second_pacing_are_preserved(self):
+        self.assertIn("DETAIL_BUY = (1484, 1005)", self.actions)
+        self.assertIn("FINAL_CONFIRM = (850, 716)", self.actions)
+        self.assertIn("BACK_MARKET = (320, 42)", self.actions)
+        self.assertIn("POST_PURCHASE_INTER_ACTION_PAUSE_SECONDS = 4.00", self.main)
+        self.assertIn("CARD_CLICK → DETAIL_BUY → FINAL_CONFIRM", self.main)
+
+    def test_ocr_cache_and_phone_recovery_are_preserved(self):
+        self.assertIn("cache_valid and not self.fast_candidate_mode", self.core)
+        self.assertIn("def _auto_refresh_guard_phone(self, sequence_id, continuation, stage_label):", self.main)
+        self.assertIn("phone_popup_detection_patch_version", self.core)
+        self.assertIn("NG Market Scanner v1.2.86", self.main)
+
+if __name__ == "__main__":
+    unittest.main()
+''', encoding="utf-8", newline="\n")
+
+print("PATCH V1.2.86 ADAPTIVE AUTO-REFRESH RECOVERY COMPLETE")
+# === END v1.2.86 ADAPTIVE AUTO-REFRESH RECOVERY ===
