@@ -2491,3 +2491,560 @@ if __name__ == "__main__":
 
 print("PATCH V1.2.86 ADAPTIVE AUTO-REFRESH RECOVERY COMPLETE")
 # === END v1.2.86 ADAPTIVE AUTO-REFRESH RECOVERY ===
+
+
+# === BEGIN v1.2.87 TELEGRAM NOTIFICATIONS ===
+p, data = read("main.py")
+
+def _v1287_replace_once(data, before, after, label):
+    count = data.count(before)
+    if count == 0 and after in data:
+        print("ALREADY SET v1.2.87 " + label)
+        return data
+    if count != 1:
+        raise RuntimeError("v1.2.87 refused ambiguous patch for " + label + ": " + str(count) + " matches")
+    print("PATCHED v1.2.87 " + label)
+    return data.replace(before, after, 1)
+
+data = _v1287_replace_once(
+    data,
+    "    'continue_after_purchase': True,\n",
+    "    'continue_after_purchase': True,\n"
+    "    'telegram_enabled': False, 'telegram_chat_id': '',\n"
+    "    'telegram_notify_purchase_attempt': True,\n"
+    "    'telegram_notify_confirmed_purchase': True, 'telegram_notify_errors': True,\n",
+    "add Telegram settings defaults"
+)
+
+module_code = r'''def _ngms_telegram_dpapi_protect(token):
+    """Encrypt the Telegram bot token for the current Windows user."""
+    token = str(token or "")
+    if not token:
+        return ""
+    if os.name != "nt":
+        raise RuntimeError("Windows DPAPI доступний лише у Windows.")
+    import base64
+    import ctypes
+    from ctypes import wintypes
+
+    class BLOB(ctypes.Structure):
+        _fields_ = [("cbData", wintypes.DWORD), ("pbData", ctypes.POINTER(ctypes.c_byte))]
+
+    raw = token.encode("utf-8")
+    buf = ctypes.create_string_buffer(raw)
+    src = BLOB(len(raw), ctypes.cast(buf, ctypes.POINTER(ctypes.c_byte)))
+    dst = BLOB()
+    crypt32 = ctypes.WinDLL("crypt32", use_last_error=True)
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    crypt32.CryptProtectData.argtypes = [ctypes.POINTER(BLOB), wintypes.LPCWSTR, ctypes.c_void_p,
+                                          ctypes.c_void_p, ctypes.c_void_p, wintypes.DWORD,
+                                          ctypes.POINTER(BLOB)]
+    crypt32.CryptProtectData.restype = wintypes.BOOL
+    kernel32.LocalFree.argtypes = [ctypes.c_void_p]
+    kernel32.LocalFree.restype = ctypes.c_void_p
+    try:
+        if not crypt32.CryptProtectData(ctypes.byref(src), "NG Market Scanner Telegram token",
+                                        None, None, None, 1, ctypes.byref(dst)):
+            raise RuntimeError("Windows DPAPI не зміг зашифрувати токен.")
+        return base64.b64encode(ctypes.string_at(dst.pbData, dst.cbData)).decode("ascii")
+    finally:
+        if dst.pbData:
+            kernel32.LocalFree(ctypes.cast(dst.pbData, ctypes.c_void_p))
+
+
+def _ngms_telegram_dpapi_unprotect(encoded):
+    """Decrypt a token previously protected by this Windows user."""
+    encoded = str(encoded or "").strip()
+    if not encoded or os.name != "nt":
+        return ""
+    import base64
+    import ctypes
+    from ctypes import wintypes
+    try:
+        class BLOB(ctypes.Structure):
+            _fields_ = [("cbData", wintypes.DWORD), ("pbData", ctypes.POINTER(ctypes.c_byte))]
+
+        raw = base64.b64decode(encoded.encode("ascii"), validate=True)
+        buf = ctypes.create_string_buffer(raw)
+        src = BLOB(len(raw), ctypes.cast(buf, ctypes.POINTER(ctypes.c_byte)))
+        dst = BLOB()
+        crypt32 = ctypes.WinDLL("crypt32", use_last_error=True)
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        crypt32.CryptUnprotectData.argtypes = [ctypes.POINTER(BLOB), ctypes.c_void_p, ctypes.c_void_p,
+                                                ctypes.c_void_p, ctypes.c_void_p, wintypes.DWORD,
+                                                ctypes.POINTER(BLOB)]
+        crypt32.CryptUnprotectData.restype = wintypes.BOOL
+        kernel32.LocalFree.argtypes = [ctypes.c_void_p]
+        kernel32.LocalFree.restype = ctypes.c_void_p
+        try:
+            if not crypt32.CryptUnprotectData(ctypes.byref(src), None, None, None, None, 1, ctypes.byref(dst)):
+                return ""
+            return ctypes.string_at(dst.pbData, dst.cbData).decode("utf-8")
+        finally:
+            if dst.pbData:
+                kernel32.LocalFree(ctypes.cast(dst.pbData, ctypes.c_void_p))
+    except Exception:
+        return ""
+
+
+class TelegramApiWorker(QThread):
+    """Non-blocking Telegram Bot API HTTP worker."""
+    result = Signal(bool, str, object)
+
+    def __init__(self, token, method, payload=None):
+        super().__init__()
+        self._token = str(token or "").strip()
+        self._method = str(method or "").strip()
+        self._payload = dict(payload or {})
+
+    def run(self):
+        try:
+            import urllib.request
+            import urllib.error
+            url = "https://api.telegram.org/bot" + self._token + "/" + self._method
+            body = json.dumps(self._payload, ensure_ascii=False).encode("utf-8")
+            req = urllib.request.Request(url, data=body,
+                headers={"Content-Type": "application/json; charset=utf-8"}, method="POST")
+            try:
+                with urllib.request.urlopen(req, timeout=8) as response:
+                    raw = response.read(1024 * 1024)
+            except urllib.error.HTTPError as exc:
+                try:
+                    response_data = json.loads(exc.read(65536).decode("utf-8", errors="replace"))
+                    detail = str(response_data.get("description") or ("HTTP " + str(exc.code)))
+                except Exception:
+                    detail = "HTTP " + str(getattr(exc, "code", "error"))
+                self.result.emit(False, detail, {})
+                return
+            response_data = json.loads(raw.decode("utf-8", errors="replace"))
+            if response_data.get("ok"):
+                self.result.emit(True, "ok", response_data)
+            else:
+                self.result.emit(False, str(response_data.get("description") or "Telegram API error"), response_data)
+        except Exception as exc:
+            # Do not stringify exceptions: urllib errors may contain the bot-token URL.
+            self.result.emit(False, "Мережева помилка Telegram (" + type(exc).__name__ + "). Перевір інтернет.", {})
+
+
+'''
+data = _v1287_replace_once(data, "class Main(QMainWindow):\n", module_code + "class Main(QMainWindow):\n",
+                           "add DPAPI token encryption and Telegram HTTP worker")
+write(p, data)
+
+p, data = read("main.py")
+data = _v1287_replace_once(data, "        self.settings = read_settings()\n",
+    "        self.settings = read_settings()\n        self._telegram_workers = set()\n        self._telegram_config_warning_logged = False\n",
+    "initialize Telegram worker lifetime management")
+
+settings_anchor = "        protection_title = QLabel('Захисти та режим розпізнавання')\n"
+ui_code = r'''        telegram_title = QLabel('Telegram-сповіщення')
+        telegram_title.setObjectName('sectionTitle')
+        form.addRow(telegram_title)
+        self.telegram_enabled_check = QCheckBox('Увімкнути Telegram-сповіщення')
+        self.telegram_enabled_check.setChecked(bool(self.settings.get('telegram_enabled', False)))
+        form.addRow('Telegram', self.telegram_enabled_check)
+        saved_token = _ngms_telegram_dpapi_unprotect(self.settings.get('telegram_bot_token_dpapi', ''))
+        if not saved_token:
+            saved_token = str(self.settings.get('telegram_bot_token', '') or '')
+        self.telegram_token_input = QLineEdit(saved_token)
+        self.telegram_token_input.setEchoMode(QLineEdit.EchoMode.Password)
+        self.telegram_token_input.setPlaceholderText('Встав новий токен з BotFather')
+        self.telegram_token_input.setToolTip('Токен маскується та шифрується Windows DPAPI для поточного користувача.')
+        form.addRow('Bot token (секретний)', self.telegram_token_input)
+        self.telegram_chat_id_input = QLineEdit(str(self.settings.get('telegram_chat_id', '') or ''))
+        self.telegram_chat_id_input.setPlaceholderText('Наприклад, 123456789')
+        form.addRow('Telegram chat_id', self.telegram_chat_id_input)
+        self.telegram_notify_attempt_check = QCheckBox('Повідомляти, коли ланцюжок покупки відправлено')
+        self.telegram_notify_attempt_check.setChecked(bool(self.settings.get('telegram_notify_purchase_attempt', True)))
+        self.telegram_notify_attempt_check.setToolTip('Відправлення кліків не є підтвердженням прийняття покупки сервером.')
+        form.addRow('Сповіщення про покупку', self.telegram_notify_attempt_check)
+        self.telegram_notify_confirmed_check = QCheckBox('Повідомляти про явне підтвердження покупки')
+        self.telegram_notify_confirmed_check.setChecked(bool(self.settings.get('telegram_notify_confirmed_purchase', True)))
+        form.addRow('Підтвердження', self.telegram_notify_confirmed_check)
+        self.telegram_notify_errors_check = QCheckBox('Повідомляти про зупинку автооновлення та помилки автодії')
+        self.telegram_notify_errors_check.setChecked(bool(self.settings.get('telegram_notify_errors', True)))
+        form.addRow('Помилки / recovery', self.telegram_notify_errors_check)
+        telegram_hint = QLabel(
+            'Відкрий бота в Telegram і натисни Start, потім «Знайти chat_id». '
+            'Токен зберігається локально, зашифрованим Windows DPAPI. '
+            'Не використовуй токен, який публікувався в чаті — перевипусти його через BotFather.'
+        )
+        telegram_hint.setObjectName('mutedNote')
+        telegram_hint.setWordWrap(True)
+        form.addRow('Підключення', telegram_hint)
+        telegram_actions = QHBoxLayout()
+        self.telegram_save_btn = QPushButton('Зберегти Telegram')
+        self.telegram_save_btn.setObjectName('ghost')
+        self.telegram_save_btn.clicked.connect(lambda checked=False: self._save_telegram_settings())
+        telegram_actions.addWidget(self.telegram_save_btn)
+        self.telegram_find_chat_btn = QPushButton('Знайти chat_id')
+        self.telegram_find_chat_btn.setObjectName('ghost')
+        self.telegram_find_chat_btn.clicked.connect(self._find_telegram_chat_id)
+        telegram_actions.addWidget(self.telegram_find_chat_btn)
+        self.telegram_test_btn = QPushButton('Надіслати тест')
+        self.telegram_test_btn.setObjectName('primary')
+        self.telegram_test_btn.clicked.connect(self._test_telegram_notifications)
+        telegram_actions.addWidget(self.telegram_test_btn)
+        form.addRow('Дії Telegram', telegram_actions)
+
+'''
+data = _v1287_replace_once(data, settings_anchor, ui_code + settings_anchor,
+                           "add Telegram settings and test controls")
+write(p, data)
+
+p, data = read("main.py")
+save_anchor = (
+    "            self._write_lines_atomic(BLACKLIST, blacklist_entries)\n"
+    "            self._write_settings()\n"
+    "            self._sync_auto_refresh_schedule(reset=True)\n"
+)
+if save_anchor in data:
+    data = _v1287_replace_once(data, save_anchor,
+        "            self._write_lines_atomic(BLACKLIST, blacklist_entries)\n"
+        "            self._update_telegram_settings_from_fields()\n"
+        "            self._write_settings()\n"
+        "            self._sync_auto_refresh_schedule(reset=True)\n",
+        "persist Telegram fields with Save All")
+    write(p, data)
+elif "self._update_telegram_settings_from_fields()" not in data:
+    raise RuntimeError("v1.2.87 could not connect Telegram settings to Save All.")
+
+p, data = read("main.py")
+method_anchor = "    def _on_resolution_profile_changed(self, label):\n"
+methods = r'''    def _update_telegram_settings_from_fields(self):
+        """Copy settings from UI and protect the token before writing config."""
+        if not hasattr(self, 'telegram_enabled_check'):
+            return
+        token = str(self.telegram_token_input.text() or '').strip()
+        self.settings['telegram_enabled'] = bool(self.telegram_enabled_check.isChecked())
+        if token:
+            protected = _ngms_telegram_dpapi_protect(token)
+            if not protected:
+                raise RuntimeError('Не вдалося зашифрувати токен через Windows DPAPI.')
+            self.settings['telegram_bot_token_dpapi'] = protected
+        else:
+            self.settings.pop('telegram_bot_token_dpapi', None)
+        self.settings.pop('telegram_bot_token', None)
+        self.settings['telegram_chat_id'] = str(self.telegram_chat_id_input.text() or '').strip()
+        self.settings['telegram_notify_purchase_attempt'] = bool(self.telegram_notify_attempt_check.isChecked())
+        self.settings['telegram_notify_confirmed_purchase'] = bool(self.telegram_notify_confirmed_check.isChecked())
+        self.settings['telegram_notify_errors'] = bool(self.telegram_notify_errors_check.isChecked())
+
+    def _save_telegram_settings(self, show_message=True):
+        try:
+            self._update_telegram_settings_from_fields()
+            self._write_settings()
+            self._telegram_config_warning_logged = False
+            self.logline('Telegram: налаштування збережено локально; токен захищений Windows DPAPI.')
+            if show_message:
+                QMessageBox.information(self, 'Telegram', 'Налаштування збережено. Натисни «Надіслати тест».')
+            return True
+        except Exception as exc:
+            QMessageBox.warning(self, 'Telegram', 'Не вдалося зберегти налаштування: ' + type(exc).__name__)
+            return False
+
+    def _telegram_token_from_settings(self):
+        token = _ngms_telegram_dpapi_unprotect(self.settings.get('telegram_bot_token_dpapi', ''))
+        return token or str(self.settings.get('telegram_bot_token', '') or '')
+
+    def _start_telegram_api_worker(self, purpose, token, method, payload):
+        token = str(token or '').strip()
+        if not token:
+            QMessageBox.warning(self, 'Telegram', 'Введи новий токен із BotFather.')
+            return
+        worker = TelegramApiWorker(token, method, payload)
+        self._telegram_workers.add(worker)
+        worker.result.connect(lambda ok, detail, result, w=worker, p=purpose:
+                              self._on_telegram_api_result(w, p, ok, detail, result))
+        worker.finished.connect(lambda w=worker: self._release_telegram_worker(w))
+        worker.start()
+
+    def _release_telegram_worker(self, worker):
+        self._telegram_workers.discard(worker)
+
+    def _find_telegram_chat_id(self):
+        if not self._save_telegram_settings(show_message=False):
+            return
+        token = self._telegram_token_from_settings()
+        if not token:
+            QMessageBox.warning(self, 'Telegram', 'Спочатку введи токен нового бота.')
+            return
+        self.telegram_find_chat_btn.setEnabled(False)
+        self._start_telegram_api_worker('find_chat_id', token, 'getUpdates',
+                                        {'limit': 100, 'timeout': 0, 'allowed_updates': ['message']})
+
+    def _test_telegram_notifications(self):
+        if not self._save_telegram_settings(show_message=False):
+            return
+        token = self._telegram_token_from_settings()
+        chat_id = str(self.settings.get('telegram_chat_id', '') or '').strip()
+        if not token or not chat_id:
+            QMessageBox.warning(self, 'Telegram', 'Потрібні токен і chat_id. Відкрий бота, натисни Start, потім «Знайти chat_id».')
+            return
+        self.telegram_test_btn.setEnabled(False)
+        self._start_telegram_api_worker('test', token, 'sendMessage',
+            {'chat_id': chat_id,
+             'text': '✅ NG Market Scanner: тест Telegram успішний. Сповіщення не блокують сканування.',
+             'disable_web_page_preview': True})
+
+    def _on_telegram_api_result(self, worker, purpose, success, detail, result):
+        if purpose == 'find_chat_id':
+            self.telegram_find_chat_btn.setEnabled(True)
+            updates = (result or {}).get('result') or []
+            chat_id = ''
+            for update in reversed(updates):
+                message = update.get('message') or update.get('edited_message') or {}
+                chat = message.get('chat') or {}
+                if chat.get('type') == 'private' and chat.get('id') is not None:
+                    chat_id = str(chat.get('id'))
+                    break
+            if success and chat_id:
+                self.telegram_chat_id_input.setText(chat_id)
+                if self._save_telegram_settings(show_message=False):
+                    self.logline('Telegram: приватний chat_id знайдено й збережено.')
+                    QMessageBox.information(self, 'Telegram', 'chat_id знайдено. Тепер натисни «Надіслати тест».')
+            elif success:
+                QMessageBox.information(self, 'Telegram', 'chat_id не знайдено. Відкрий бота, натисни Start або надішли /start, потім повтори.')
+            else:
+                self.logline('Telegram: chat_id не визначено (' + str(detail)[:140] + ').')
+                QMessageBox.warning(self, 'Telegram', 'Не вдалося прочитати chat_id: ' + str(detail)[:140])
+            return
+        if purpose == 'test':
+            self.telegram_test_btn.setEnabled(True)
+            if success:
+                self.logline('Telegram: тестове повідомлення доставлено.')
+                QMessageBox.information(self, 'Telegram', 'Тестове повідомлення відправлено. Перевір Telegram на телефоні.')
+            else:
+                self.logline('Telegram: тест не пройшов (' + str(detail)[:140] + ').')
+                QMessageBox.warning(self, 'Telegram', 'Тест не пройшов: ' + str(detail)[:140])
+            return
+        if not success:
+            self.logline('Telegram: повідомлення не відправлено (' + str(detail)[:140] + '). Сканування не переривалося.')
+
+    def _telegram_notify_event(self, event_kind, candidate=None, detail=''):
+        """Compose event notifications, without waiting for HTTP or implying a click equals a purchase."""
+        if not self.settings.get('telegram_enabled', False):
+            return
+        event_kind = str(event_kind or '')
+        if event_kind == 'purchase_attempt' and not self.settings.get('telegram_notify_purchase_attempt', True):
+            return
+        if event_kind == 'purchase_confirmed' and not self.settings.get('telegram_notify_confirmed_purchase', True):
+            return
+        if event_kind in ('error', 'recovery') and not self.settings.get('telegram_notify_errors', True):
+            return
+        token = self._telegram_token_from_settings()
+        chat_id = str(self.settings.get('telegram_chat_id', '') or '').strip()
+        if not token or not chat_id:
+            if not self._telegram_config_warning_logged:
+                self._telegram_config_warning_logged = True
+                self.logline('Telegram увімкнено, але токен/chat_id не налаштовано. Перевір «Налаштування → Telegram».')
+            return
+        try:
+            item = candidate if isinstance(candidate, dict) else {}
+            model = str(item.get('catalog_model') or item.get('model') or 'невідома модель')
+            price = str(item.get('price') or item.get('price_value') or 'не визначена')
+            discount = str(item.get('discount') or item.get('discount_value') or 'не визначена')
+            if item.get('discount') is None and item.get('discount_value') is not None:
+                discount = '−' + ('%g' % abs(float(item.get('discount_value')))) + '%'
+            labels = {
+                'purchase_attempt': ('🛒 NG Market Scanner — ланцюжок покупки відправлено',
+                    '⚠️ Серверне підтвердження не перевірялося; підтверджено лише відправлення кліків.'),
+                'purchase_confirmed': ('✅ NG Market Scanner — покупку підтверджено',
+                    'Програма отримала явний текст підтвердження покупки.'),
+                'recovery': ('⚠️ NG Market Scanner — автооновлення перервано',
+                    str(detail or 'Автооновлення ринку перервано.')),
+                'error': ('⚠️ NG Market Scanner — автодію зупинено',
+                    str(detail or 'Автоматичну дію зупинено; перевір гру.')),
+            }
+            heading, status_line = labels.get(event_kind, ('NG Market Scanner', str(detail or '')))
+            text_body = '\n'.join([
+                heading, 'Авто: ' + model, 'Ціна: ' + price, 'Знижка: ' + discount,
+                'Час: ' + datetime.now().strftime('%d.%m.%Y %H:%M:%S'), status_line
+            ])
+            worker = TelegramApiWorker(token, 'sendMessage',
+                {'chat_id': chat_id, 'text': text_body, 'disable_web_page_preview': True})
+            self._telegram_workers.add(worker)
+            worker.result.connect(lambda ok, msg, data, w=worker:
+                                  self._on_telegram_api_result(w, 'notify', ok, msg, data))
+            worker.finished.connect(lambda w=worker: self._release_telegram_worker(w))
+            worker.start()
+        except Exception as exc:
+            # Errors in optional notifications must never bubble into purchase execution.
+            try:
+                self.logline('Telegram: не вдалося поставити повідомлення в чергу (' + type(exc).__name__ + ').')
+            except Exception:
+                pass
+
+'''
+data = _v1287_replace_once(data, method_anchor, methods + method_anchor,
+                           "add Telegram configuration, chat discovery and async send methods")
+write(p, data)
+
+# Explicit confirmation messages are the only events labelled as confirmed purchases.
+p, data = read("main.py")
+confirmation_anchor = (
+    "        self._queue_stats_event('purchase_confirmed', model=model, price_value=price_value,\n"
+    "                                discount_pct=discount_value, estimated_savings=estimated_savings,\n"
+    "                                message=str(message)[:400])\n"
+)
+data = _v1287_replace_once(data, confirmation_anchor,
+    confirmation_anchor
+    "        self._telegram_notify_event('purchase_confirmed', {\n"
+    "            'model': model, 'price_value': price_value, 'discount_value': discount_value\n"
+    "        }, str(message))\n",
+    "notify explicitly confirmed purchases")
+write(p, data)
+
+# Notify after FINAL_CONFIRM has been sent; the message clearly states that the server result is unverified.
+p, data = read("main.py")
+action_anchor = "        elapsed_action = (time.monotonic() - self._active_purchase_started) if self._active_purchase_started is not None else None\n"
+action_injection = (
+    "        click_chain_sent = bool(fast_no_postcheck or (\n"
+    "            success and 'FINAL_CONFIRM' in message_text.upper()\n"
+    "            and any(word in message_text.casefold() for word in ('sent', 'відправлено', 'відправлен'))\n"
+    "        ))\n"
+    "        if click_chain_sent and not manual_confirm_pending:\n"
+    "            self._telegram_notify_event('purchase_attempt', candidate, message_text)\n"
+    "        elif not success and not safe_recovery and not manual_confirm_pending:\n"
+    "            self._telegram_notify_event('error', candidate, message_text)\n"
+)
+data = _v1287_replace_once(data, action_anchor, action_injection + action_anchor,
+                           "notify sent purchase chain and failed action")
+write(p, data)
+
+# Notify if the existing auto-refresh sequence gives up; this does not change its recovery logic.
+p, data = read("main.py")
+abort_anchor = (
+    "    def _abort_auto_refresh_sequence(self, reason):\n"
+    "        \"\"\"Fail closed if a mid-sequence click could have left the game on an unknown screen.\"\"\"\n"
+    "        if not self._auto_refresh_in_progress:\n"
+    "            return\n"
+    "        self._auto_refresh_sequence_id += 1\n"
+)
+abort_replacement = (
+    "    def _abort_auto_refresh_sequence(self, reason):\n"
+    "        \"\"\"Fail closed if a mid-sequence click could have left the game on an unknown screen.\"\"\"\n"
+    "        if not self._auto_refresh_in_progress:\n"
+    "            return\n"
+    "        self._telegram_notify_event('recovery', {}, str(reason))\n"
+    "        self._auto_refresh_sequence_id += 1\n"
+)
+data = _v1287_replace_once(data, abort_anchor, abort_replacement, "send recovery failure alert")
+write(p, data)
+
+# Update release title/log, version metadata and Windows builder guard.
+p, data = read("main.py")
+data = _v1287_replace_once(data,
+    "self.setWindowTitle('NG Market Scanner v1.2.86 — ADAPTIVE ESC + MARKET RECOVERY / Full HD / 2K')",
+    "self.setWindowTitle('NG Market Scanner v1.2.87 — TELEGRAM NOTIFICATIONS + ADAPTIVE MARKET RECOVERY / Full HD / 2K')",
+    "set v1.2.87 title")
+old_log = "self.logline('NG Market Scanner v1.2.86 — ADAPTIVE ESC + MARKET RECOVERY. Координати FHD/2K без змін; швидкий ланцюжок покупки CARD_CLICK → DETAIL_BUY → FINAL_CONFIRM збережено. Після ESC чекаю 1100 мс; кнопки планшета/Маркету/Транспорту мають довші інтервали. Якщо сітка не знайдена за 12 с, сканер не завершує безперервний режим: пробує DOWN-first, а потім ESC-first з паузою, чекає повернення фокуса й не запускає OCR на невідомому екрані. Збережено 4-секундні паузи, OCR змінених полів і телефонний recovery. Зупинка Ctrl+Alt+F8.')"
+new_log = "self.logline('NG Market Scanner v1.2.87 — TELEGRAM NOTIFICATIONS + ADAPTIVE MARKET RECOVERY. Telegram-повідомлення виконуються у фоні; токен шифрується Windows DPAPI. Надсилання кліків відрізняється від явного підтвердження покупки. Збережено координати Full HD/2K, швидкий ланцюжок CARD_CLICK → DETAIL_BUY → FINAL_CONFIRM, OCR/cache, телефонний recovery, 4-секундні паузи та відновлення ринку через планшет. Зупинка Ctrl+Alt+F8.')"
+data = _v1287_replace_once(data, old_log, new_log, "update startup log")
+write(p, data)
+
+for rel, contents in (
+    ("VERSION", "1.2.87\n"),
+    ("docs/release/VERSION.txt", "NG Market Scanner v1.2.87 — TELEGRAM NOTIFICATIONS\n"),
+):
+    path = root / rel
+    if path.is_file():
+        write(path, contents)
+
+release_note = root / "docs" / "release" / "TELEGRAM_NOTIFICATIONS_v1.2.87_UA.txt"
+release_note.parent.mkdir(parents=True, exist_ok=True)
+release_note.write_text(
+    "NG Market Scanner v1.2.87 — Telegram notifications\n\n"
+    "• Налаштування Telegram у UI: токен, chat_id, увімкнення та типи сповіщень.\n"
+    "• Токен захищається Windows DPAPI і не зашивається у вихідний код або EXE.\n"
+    "• «Знайти chat_id» читає останні приватні updates; перед цим користувач має натиснути Start або надіслати /start боту.\n"
+    "• «Надіслати тест» перевіряє доставку.\n"
+    "• Сповіщення про відправлені кліки явно попереджає, що серверне прийняття покупки не перевірено.\n"
+    "• Окреме сповіщення «покупку підтверджено» надсилається лише на явний confirmation-текст, який уже розпізнає програма.\n"
+    "• Помилки автодії та зупинка автооновлення можуть сповіщатися окремо.\n"
+    "• HTTP працює у QThread з тайм-аутом 8 с; відмова мережі не блокує сканування/кліки.\n",
+    encoding="utf-8",
+    newline="\n"
+)
+
+p, build_data = read("build_single_exe_internal.bat")
+build_data = _v1287_replace_once(
+    build_data,
+    'findstr /C:"NG Market Scanner v1.2.86" main.py >nul',
+    'findstr /C:"NG Market Scanner v1.2.87" main.py >nul',
+    "accept v1.2.87 title in official build"
+)
+build_data = _v1287_replace_once(
+    build_data,
+    "echo [ERROR] Main source is not the v1.2.86 adaptive Escape and market-recovery release.",
+    "echo [ERROR] Main source is not the v1.2.87 Telegram notifications and adaptive recovery release.",
+    "update build-guard diagnostic"
+)
+write(p, build_data)
+
+# Update pre-existing contract tests that assert the application's version title.
+for rel, before, after in (
+    ("tests/test_v1259_parallel_detail_fastpath.py",
+     "setWindowTitle('NG Market Scanner v1.2.86 — ADAPTIVE ESC + MARKET RECOVERY",
+     "setWindowTitle('NG Market Scanner v1.2.87 — TELEGRAM NOTIFICATIONS"),
+    ("tests/test_v1284_post_purchase_4s_tablet_refresh.py",
+     "NG Market Scanner v1.2.86", "NG Market Scanner v1.2.87"),
+    ("tests/test_v1286_adaptive_auto_refresh_recovery.py",
+     "NG Market Scanner v1.2.86", "NG Market Scanner v1.2.87"),
+):
+    p, test_data = read(rel)
+    test_data = _v1287_replace_once(test_data, before, after, "update " + rel + " version assertion")
+    write(p, test_data)
+
+test_path = root / "tests" / "test_v1287_telegram_notifications.py"
+test_path.write_text(r'''import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+
+class TelegramNotificationContractTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.main = (ROOT / "main.py").read_text(encoding="utf-8")
+        cls.builder = (ROOT / "build_single_exe_internal.bat").read_text(encoding="utf-8")
+
+    def test_token_uses_windows_dpapi_and_is_not_hardcoded(self):
+        self.assertIn("def _ngms_telegram_dpapi_protect(token):", self.main)
+        self.assertIn("def _ngms_telegram_dpapi_unprotect(encoded):", self.main)
+        self.assertIn("telegram_bot_token_dpapi", self.main)
+        self.assertIn("CryptProtectData", self.main)
+        self.assertIn("setEchoMode(QLineEdit.EchoMode.Password)", self.main)
+        self.assertNotIn("9048196824:", self.main)
+
+    def test_http_runs_in_background_with_bounded_timeout(self):
+        self.assertIn("class TelegramApiWorker(QThread)", self.main)
+        self.assertIn("urllib.request.urlopen(req, timeout=8)", self.main)
+        self.assertIn("self._telegram_workers.add(worker)", self.main)
+
+    def test_ui_can_find_chat_id_and_send_test(self):
+        self.assertIn("Знайти chat_id", self.main)
+        self.assertIn("Надіслати тест", self.main)
+        self.assertIn("'getUpdates'", self.main)
+        self.assertIn("'sendMessage'", self.main)
+
+    def test_click_sent_is_not_described_as_server_confirmed_purchase(self):
+        self.assertIn("ланцюжок покупки відправлено", self.main)
+        self.assertIn("Серверне підтвердження не перевірялося", self.main)
+        self.assertIn("self._telegram_notify_event('purchase_confirmed'", self.main)
+
+    def test_recovery_errors_and_purchase_flow_are_wired(self):
+        self.assertIn("self._telegram_notify_event('recovery'", self.main)
+        self.assertIn("self._telegram_notify_event('error'", self.main)
+        self.assertIn("CARD_CLICK → DETAIL_BUY → FINAL_CONFIRM", self.main)
+        self.assertIn("POST_PURCHASE_INTER_ACTION_PAUSE_SECONDS = 4.00", self.main)
+
+    def test_release_guard_requires_v1287(self):
+        self.assertIn('NG Market Scanner v1.2.87', self.main)
+        self.assertIn('NG Market Scanner v1.2.87', self.builder)
+
+if __name__ == "__main__":
+    unittest.main()
+''', encoding="utf-8", newline="\n")
+print("PATCH V1.2.87 TELEGRAM NOTIFICATIONS COMPLETE")
+# === END v1.2.87 TELEGRAM NOTIFICATIONS ===
+
