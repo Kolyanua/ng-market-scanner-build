@@ -2353,8 +2353,8 @@ data = _v1286_replace_once(
 )
 data = _v1286_replace_once(
     data,
-    "        completed_auto_refresh = bool(self._auto_refresh_in_progress)\n        self._auto_refresh_in_progress = False\n",
-    "        completed_auto_refresh = bool(self._auto_refresh_in_progress)\n        if completed_auto_refresh:\n            self._auto_refresh_recovery_attempts = 0\n        self._auto_refresh_in_progress = False\n",
+    "        completed_auto_refresh = bool(self._auto_refresh_in_progress)\n        resuming_after_purchase = bool(self._resume_after_purchase_navigation and not completed_auto_refresh)\n",
+    "        completed_auto_refresh = bool(self._auto_refresh_in_progress)\n        if completed_auto_refresh:\n            self._auto_refresh_recovery_attempts = 0\n        resuming_after_purchase = bool(self._resume_after_purchase_navigation and not completed_auto_refresh)\n",
     "reset retry counter after market grid is confirmed"
 )
 
