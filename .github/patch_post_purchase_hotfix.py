@@ -2888,7 +2888,7 @@ confirmation_anchor = (
     "                                message=str(message)[:400])\n"
 )
 data = _v1287_replace_once(data, confirmation_anchor,
-    confirmation_anchor
+    confirmation_anchor +
     "        self._telegram_notify_event('purchase_confirmed', {\n"
     "            'model': model, 'price_value': price_value, 'discount_value': discount_value\n"
     "        }, str(message))\n",
