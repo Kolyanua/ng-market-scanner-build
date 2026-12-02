@@ -3109,9 +3109,7 @@ pause_detector = r'''    def _ngms_pause_map_menu_visible(self):
                 _, score, _, _ = _ngms_cv2.minMaxLoc(scores)
                 if score > best_score:
                     best_score = float(score)
-                if best_score >= 0.70:
-                    return True
-            return best_score >= 0.70
+            return best_score >= 0.86
         except Exception:
             # Detection is advisory: never click on a screen we could not positively identify.
             return False
@@ -3266,7 +3264,8 @@ class PauseMapAutoEscTests(unittest.TestCase):
         self.assertIn("def _ngms_pause_map_menu_visible(self):", self.main)
         self.assertIn("cv2.matchTemplate(search, resized, _ngms_cv2.TM_CCOEFF_NORMED)", self.main)
         self.assertIn("center_scale = (screen.shape[1] / 1919.0) * (1447.0 / 350.0)", self.main)
-        self.assertIn("return best_score >= 0.70", self.main)
+        self.assertIn("return best_score >= 0.86", self.main)
+        self.assertNotIn("if best_score >= 0.70:", self.main)
 
     def test_pause_menu_uses_escape_before_opening_tablet(self):
         self.assertIn("розпізнано меню NG MP «Карта»", self.main)
