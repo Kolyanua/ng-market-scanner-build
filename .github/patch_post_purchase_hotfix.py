@@ -3184,7 +3184,7 @@ data = _v1288_replace_once(
 # Reset consecutive pause-menu recoveries whenever the existing recovery counter is reset.
 import re as _v1288_re
 data, _reset_count = _v1288_re.subn(
-    r"(?m)^([ ]*)self\\._auto_refresh_recovery_attempts = 0$",
+    r"(?m)^([ ]*)self\._auto_refresh_recovery_attempts = 0$",
     lambda match: match.group(0) + "\n" + match.group(1) + "self._ngms_pause_menu_recovery_attempts = 0",
     data
 )
@@ -3242,7 +3242,12 @@ for rel, before, after in (
      "NG Market Scanner v1.2.87", "NG Market Scanner v1.2.88"),
 ):
     p, test_data = read(rel)
-    test_data = _v1288_replace_once(test_data, before, after, "update " + rel + " release version")
+    if before in test_data:
+        test_data = test_data.replace(before, after)
+    elif after not in test_data:
+        raise RuntimeError("v1.2.88 could not update release version in " + rel)
+    else:
+        print("ALREADY UPDATED v1.2.88 " + rel)
     write(p, test_data)
 
 test_path = root / "tests" / "test_v1288_pause_map_auto_esc.py"
