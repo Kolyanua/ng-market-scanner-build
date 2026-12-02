@@ -3048,3 +3048,256 @@ if __name__ == "__main__":
 print("PATCH V1.2.87 TELEGRAM NOTIFICATIONS COMPLETE")
 # === END v1.2.87 TELEGRAM NOTIFICATIONS ===
 
+
+
+# === BEGIN v1.2.88 PAUSE-MAP AUTO-ESC RECOVERY ===
+# When GTA's NG MP pause/map panel appears during tablet-market recovery,
+# recognize its distinctive top navigation strip, send Escape, then reopen tablet.
+p, data = read("main.py")
+
+def _v1288_replace_once(data, before, after, label):
+    count = data.count(before)
+    if count == 0 and after in data:
+        print("ALREADY SET v1.2.88 " + label)
+        return data
+    if count != 1:
+        raise RuntimeError("v1.2.88 refused ambiguous patch for " + label + ": " + str(count) + " matches")
+    print("PATCHED v1.2.88 " + label)
+    return data.replace(before, after, 1)
+
+pause_header_b64 = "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"
+pause_detector = r'''    def _ngms_pause_map_menu_visible(self):
+        """Visually detect the NG MP map/pause menu across common display scales."""
+        try:
+            import base64 as _ngms_b64
+            import cv2 as _ngms_cv2
+            import mss as _ngms_mss
+            import numpy as _ngms_np
+
+            encoded = "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAQDAwMDAgQDAwMEBAQFBgoGBgUFBgwICQcKDgwPDg4MDQ0PERYTDxAVEQ0NExoTFRcYGRkZDxIbHRsYHRYYGRj/wAALCAANAV4BAREA/8QAHAAAAgMBAQEBAAAAAAAAAAAAAwQCBQYBCAAH/8QAQhAAAgECBAMEBQgIBQUAAAAAAQIDBBEABQYSBxMhIjFBUQgUFZPRFhcjMjVhcdIzQlJTYpSV0yQ2VmORN3KCkuH/2gAIAQEAAD8A9HUXAPhXJl1NI+m3LNCjE+uTd5UH9rB/mB4Uf6Zk/nZvzYptRcKOCWl6WjnzXTlSBWVK0dOsVTM7STMCVQdsWJ2kAmwv3kDrjPjS/o+y5kcvodMZjX1AqaikMdLUuxEkLKrdDMLgl1sR4XY7QL4ttPcN+BupM0kyyh03VxV0VDT5hJTT1ciukUwul9shG6xQkeAkTz6aP5geFH+mpP52b82PvmB4UgdNNSfzs35seCvSPlk0L6R2faa0u3qWWUwhMULDmld0Sk9prk9SfHH5WNbamv8AaI9ynwxP5camA+0F9ynwxqzT8QociXN63OMto6V1Rkaa2594jKWVYybNzVAJsLhuthfE88oeJmn8trsxra2mkpKGeKnnlgjB2u5YAWZARYqAbgfXQi4YHGV+XWqFNhmK+5T4YmNdap7/AGkvuU+GG4tbambKKqc5gu+N4gp5KdA26/h9wx9Qaw1hmGaU2X02ZR86plSCPdCgG5mCi52+ZGNV7K4tFY2WWmbfFzGsYvo/0d0fp2WHNW48LMO8Ymcu4nrnUeUvm2WCrlZuTGNrc6NWVWlS0ZugLDvsx62U2wY5DxaPKaGty+dJTGqPFsILPOIQtilwwLbipAKqCSOhGK5YeKD189CKqm9ZgAMkREYZbtItzdegHJcknoAL4DqObiHpbLqatzPNKMx1EzwJyIw3aUXvcoAQR1upPkbHpily7W2pqjN6aCXMFZHkCsOSguP+MJ/LrVRAJzNe79wnwxZ0We6wrsrbMGz6gpIOaYUapQKZGVQ7BQqN9VWBN7d9hc9MXU2X8RYbyT57lkdJ61U0QrTG3KaWnjMkgB5V7WWQA26mNh4C69bTcRMsoVrMyznLKSB3McbzMvbbvVbBCRvF2W4AIFza4uzDk3EytqeXl2bZZWrZbSRWVWdhEyxjfGpLkTobW7txv0xVZw/EPI8m9q5hUQilFdJlxkjjVgJkUFl+qBYHctx0JRrXABOdOtdSk29oD3KfDBq7V2oIZIRHXKA0Ebn6JD1K3Phj7LNRatzjO6TKqKujapq5lgiDRooLMbAE26dcaJsm4mR5Qc1qpIKWjQqJpp1ULADBzyz2U9Anfa5uQADfHaLJ9b5pT82g1FktR2JJNqbuipIsdyTFYAs69SbAG5Iscdo9Pa7rhUlM4oGSAyRPJGqsiTxhi8TsVG0jba4DAsyhd1+iuY5DxFyyLMJK2ekj9nRPJVAsl49qBwv1bFmRgwUE9L3ttNse2qM96/4we7X4YvdNpqnVMFVFl9dTpNTjmu867VCCy/qofFl6kWAuSQBhnMMk1tl0tdFNmmWyS0cCzyRxG7OSGblx3Qb32o7WHSymxPQFyq0TxHoK1YM0q8voFetjy9Zqg9gzyKjIvZjLdQ462sLHr3XVy/S+ts1lkjos3ymUxRpLKQW+iSQBomYcq4DqQwPgLlttsLU+QazqNKRakbM8ugy1gzSTzXAiVXdNxIjIYbo2FkLHqpIAN8Fi0lr6bN5Mpjq8uOYxQmpmpOYN8UPeJSdu0qV7QsSbeFyBgQ0xrB6eOSPN8rleZIHgijLM0xmkEaKlo9pbcygi4tf7jgee6U11p7LGrsympEVap6NlBsQ6tIt7sgUg8pyLEm20kC4x7VpfTImjpIoPm7iPLjVL+1T1sAP3X3YYHpkzE/8ATqL+qn+1gdV6XMVbDyq3hlSVMdmGybMd4sylT0MPirEH7iRiNJ6VtDSu0lJwry+ndoRTloq4KTGO5CRD1UeXdglN6VtHSyrLS8LqCB1BVWirwpAIUEXEPcQiD/xXyGHl9LuZhf5v4v6of7WJj0tpmX/IMX9TP9rHlnjCBxQ4x5prR75Wa0Rj1Rfpgm1Av1uze9r92MOOHcdvtZ/cj44kOHUZNva7+5Hxw+2jcwlg5Uuqa147INjAkWQAILbv1QqgeW0W7scOiKwxSRHUtXy5C5kTabOXYMxI3dblVJv3lR5YAvDaM3Jzh/cD82CDhnHt+2X9wPzYYj4dImX1FN7Xc81o23ckdNu7+L+LEYOHLU9THUU+fTRTROHjkjh2sjA3DAhuhBAIOG10JXkoflXXXQFUO03UEhiAd/S5VT+IB8MMNpDO5WmL63zVzPLz5S7Oxkk6dtiX6noOv3DyGIw6GzOny8UFPq/MIaUAgQRhlQA3uNoe3W5/5wy+l9QyZY+Xya6zV6V12tC24qRYi31+6zMLeROEKjh5V1qs9Xqiqnu2882MvdgNt+rd9hb8McoeGsdNXw1fthn5ThtnIAvb792Fhwtj5e7249h4erj82GINA1lHRVFLS6prIaeoFpoY0KrKP4gG69+OvofMnjdn1bXsHvuBDHdcte/b/wBx/wD3bzOJLpLOUeV01pmitKpWRgzXcEAEE7+vRVH4AeWADRuZxAJHq3MFVb2UA2F1VT03fsxoPwRR4DA59E19XCIarVNbPGESMJIpZdqX2CxbuW5t5XOEfm3j3fa79/7gfmwar4exzvE3tVl2RJH+hBvtFr9+AxcPjTVEc8Gdyxyo25HSLaykeIIbphiLS+bUvJ9W1bmMPJQRxCMsojUG4UAN0FwDbAKvR1bUJItXqWrqBMS0glUtvJYMSbsb3YA/iBicuSZ5MVMusM0faFtukY227tv63hua3/cfPC02ns0kpfVZdT17wds8pixXtX3dN1uu5r+dz54rfkPGTb2k3X/a/wDuD/JEwZTNRJmkgSZgZLJYOo/VIv1FwD+IGLKB9XUqhafXObxi+7suQSduzqb9eySOvgTiqOUZsmwLqfMQIlCoN7dkBw9h2v2lVvxAPfgc2SZnLlKUM2o62SjRSiUzkmNVJBIC7rWuB4eGBUuVZnl7o9DqKupmjAVDCxXaBusBZu7tv0/ibzOC+o549MkB1XmZiVzIsZkcgMW3X+t37u1fz64FU02eSSK82qMyldBsVmkYkAG9h2vPrhaTL8xlULLn1bIFRIwGYmypcKvf3Dc1h4XOP//Z"
+            raw = _ngms_b64.b64decode(encoded)
+            template = _ngms_cv2.imdecode(
+                _ngms_np.frombuffer(raw, dtype=_ngms_np.uint8),
+                _ngms_cv2.IMREAD_GRAYSCALE
+            )
+            if template is None or template.size == 0:
+                return False
+            with _ngms_mss.mss() as capture:
+                if len(capture.monitors) < 2:
+                    return False
+                frame = _ngms_np.asarray(capture.grab(capture.monitors[1]))
+            screen = _ngms_cv2.cvtColor(frame, _ngms_cv2.COLOR_BGRA2GRAY)
+            search = screen[:max(1, int(screen.shape[0] * 0.40)), :]
+            search_h, search_w = search.shape[:2]
+            # Template was captured from a 1919x1079 fullscreen screenshot.
+            # Multipliers also cover smaller windowed game resolutions.
+            center_scale = (screen.shape[1] / 1919.0) * (1447.0 / 350.0)
+            multipliers = (
+                0.25, 0.30, 0.35, 0.40, 0.45, 0.50, 0.55, 0.60, 0.65,
+                0.70, 0.75, 0.80, 0.85, 0.92, 1.00, 1.08, 1.16, 1.25, 1.35
+            )
+            best_score = 0.0
+            for multiplier in multipliers:
+                scale = center_scale * multiplier
+                width = int(round(template.shape[1] * scale))
+                height = int(round(template.shape[0] * scale))
+                if width < 160 or height < 6 or width > search_w or height > search_h:
+                    continue
+                interpolation = _ngms_cv2.INTER_CUBIC if scale > 1.0 else _ngms_cv2.INTER_AREA
+                resized = _ngms_cv2.resize(template, (width, height), interpolation=interpolation)
+                scores = _ngms_cv2.matchTemplate(search, resized, _ngms_cv2.TM_CCOEFF_NORMED)
+                _, score, _, _ = _ngms_cv2.minMaxLoc(scores)
+                if score > best_score:
+                    best_score = float(score)
+                if best_score >= 0.70:
+                    return True
+            return best_score >= 0.70
+        except Exception:
+            # Detection is advisory: never click on a screen we could not positively identify.
+            return False
+
+'''
+if pause_header_b64.count("A") < 100:
+    raise RuntimeError("v1.2.88 pause menu visual signature is missing")
+pause_detector = pause_detector.replace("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", pause_header_b64)
+gate_anchor = "    def _auto_refresh_begin_market_gate(self, sequence_id):\n"
+if "def _ngms_pause_map_menu_visible(self):" not in data:
+    if data.count(gate_anchor) != 1:
+        raise RuntimeError("v1.2.88 cannot safely insert pause-map detector")
+    data = data.replace(gate_anchor, pause_detector + gate_anchor, 1)
+else:
+    print("ALREADY SET v1.2.88 pause-map detector")
+
+# Handle this screen immediately at the market gate; ESC must precede tablet-open DOWN.
+gate_hook = (
+    "    def _auto_refresh_begin_market_gate(self, sequence_id):\n"
+    "        if (sequence_id == self._auto_refresh_sequence_id and self._auto_refresh_in_progress\n"
+    "                and self.running and self._continuous_scan_requested\n"
+    "                and self._auto_refresh_context_is_safe(sequence_id)):\n"
+    "            if self._ngms_pause_map_menu_visible():\n"
+    "                attempts = int(getattr(self, '_ngms_pause_menu_recovery_attempts', 0))\n"
+    "                if attempts < 3:\n"
+    "                    attempts += 1\n"
+    "                    self._ngms_pause_menu_recovery_attempts = attempts\n"
+    "                    self.logline(\n"
+    "                        f'AUTO-REFRESH: розпізнано меню NG MP «Карта»; '\n"
+    "                        f'виконую ESC → планшет (спроба {attempts}/3).'\n"
+    "                    )\n"
+    "                    self._resume_scan_after_action = False\n"
+    "                    self._resume_market_wait_started = 0.0\n"
+    "                    self._auto_refresh_run_step(\n"
+    "                        sequence_id, 'ESC — закрити меню карти та відкрити планшет',\n"
+    "                        lambda seq=sequence_id: self._auto_refresh_send_key(seq, 0x1B),\n"
+    "                        1100, self._auto_refresh_open_tablet\n"
+    "                    )\n"
+    "                    return\n"
+    "                self.logline('AUTO-REFRESH: меню карти лишається після трьох прямих спроб; переходжу до штатного відновлення.')\n"
+)
+data = _v1288_replace_once(
+    data, gate_anchor, gate_hook,
+    "intercept NG MP pause/map menu before normal market-gate checks"
+)
+
+# If the gate times out while the map/pause menu is still visible, force the ESC-first route.
+recovery_anchor = (
+    "        else:\n"
+    "            # The first retry is DOWN-first: do not press ESC again if it already closed\n"
+    "            # the marketplace. Every second retry uses ESC-first to leave a stuck pause/menu\n"
+    "            # state; this alternation avoids endlessly toggling Escape on every retry.\n"
+    "            mode = 'down' if attempt % 2 == 1 else 'escape'\n"
+)
+recovery_replacement = (
+    "        else:\n"
+    "            # An explicitly detected pause/map menu must use ESC-first, not DOWN-first.\n"
+    "            if self._ngms_pause_map_menu_visible():\n"
+    "                mode = 'escape'\n"
+    "                self.logline('AUTO-REFRESH RECOVERY: меню NG MP «Карта» виявлено; обрано ESC → планшет.')\n"
+    "            else:\n"
+    "                # The first retry stays DOWN-first to avoid reopening a menu already closed by ESC.\n"
+    "                mode = 'down' if attempt % 2 == 1 else 'escape'\n"
+)
+data = _v1288_replace_once(
+    data, recovery_anchor, recovery_replacement,
+    "prefer Escape-first recovery when map menu is visually confirmed"
+)
+
+# Reset consecutive pause-menu recoveries whenever the existing recovery counter is reset.
+import re as _v1288_re
+data, _reset_count = _v1288_re.subn(
+    r"(?m)^([ ]*)self\\._auto_refresh_recovery_attempts = 0$",
+    lambda match: match.group(0) + "\n" + match.group(1) + "self._ngms_pause_menu_recovery_attempts = 0",
+    data
+)
+if _reset_count < 2:
+    raise RuntimeError("v1.2.88 expected both auto-refresh recovery reset points; found " + str(_reset_count))
+
+# Bump release title, startup log, and builder guard.
+data = _v1288_replace_once(
+    data,
+    "self.setWindowTitle('NG Market Scanner v1.2.87 — TELEGRAM NOTIFICATIONS + ADAPTIVE MARKET RECOVERY / Full HD / 2K')",
+    "self.setWindowTitle('NG Market Scanner v1.2.88 — PAUSE-MAP AUTO-ESC + TELEGRAM NOTIFICATIONS / Full HD / 2K')",
+    "set v1.2.88 app title"
+)
+data = _v1288_replace_once(
+    data,
+    "NG Market Scanner v1.2.87 — TELEGRAM NOTIFICATIONS + ADAPTIVE MARKET RECOVERY.",
+    "NG Market Scanner v1.2.88 — PAUSE MAP AUTO-ESC RECOVERY + TELEGRAM NOTIFICATIONS.",
+    "update startup version log"
+)
+write(p, data)
+
+p, build_data = read("build_single_exe_internal.bat")
+build_data = _v1288_replace_once(
+    build_data,
+    'findstr /C:"NG Market Scanner v1.2.87" main.py >nul',
+    'findstr /C:"NG Market Scanner v1.2.88" main.py >nul',
+    "accept v1.2.88 source in official builder"
+)
+build_data = _v1288_replace_once(
+    build_data,
+    "echo [ERROR] Main source is not the v1.2.87 Telegram notifications and adaptive recovery release.",
+    "echo [ERROR] Main source is not the v1.2.88 pause-map auto-ESC and Telegram notifications release.",
+    "update builder guard diagnostic"
+)
+write(p, build_data)
+
+for rel, contents in (
+    ("VERSION", "1.2.88\n"),
+    ("docs/release/VERSION.txt", "NG Market Scanner v1.2.88 — PAUSE-MAP AUTO-ESC + TELEGRAM NOTIFICATIONS\n"),
+):
+    version_path = root / rel
+    if version_path.is_file():
+        version_path.write_text(contents, encoding="utf-8", newline="\n")
+
+# Keep existing release-contract tests aligned with the new title.
+for rel, before, after in (
+    ("tests/test_v1259_parallel_detail_fastpath.py",
+     "setWindowTitle('NG Market Scanner v1.2.87 — TELEGRAM NOTIFICATIONS",
+     "setWindowTitle('NG Market Scanner v1.2.88 — PAUSE-MAP AUTO-ESC"),
+    ("tests/test_v1284_post_purchase_4s_tablet_refresh.py",
+     "NG Market Scanner v1.2.87", "NG Market Scanner v1.2.88"),
+    ("tests/test_v1286_adaptive_auto_refresh_recovery.py",
+     "NG Market Scanner v1.2.87", "NG Market Scanner v1.2.88"),
+    ("tests/test_v1287_telegram_notifications.py",
+     "NG Market Scanner v1.2.87", "NG Market Scanner v1.2.88"),
+):
+    p, test_data = read(rel)
+    test_data = _v1288_replace_once(test_data, before, after, "update " + rel + " release version")
+    write(p, test_data)
+
+test_path = root / "tests" / "test_v1288_pause_map_auto_esc.py"
+test_path.write_text(r'''import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+
+class PauseMapAutoEscTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.main = (ROOT / "main.py").read_text(encoding="utf-8")
+        cls.builder = (ROOT / "build_single_exe_internal.bat").read_text(encoding="utf-8")
+
+    def test_scaled_visual_detector_uses_distinctive_pause_menu_template(self):
+        self.assertIn("def _ngms_pause_map_menu_visible(self):", self.main)
+        self.assertIn("cv2.matchTemplate(search, resized, _ngms_cv2.TM_CCOEFF_NORMED)", self.main)
+        self.assertIn("center_scale = (screen.shape[1] / 1919.0) * (1447.0 / 350.0)", self.main)
+        self.assertIn("return best_score >= 0.70", self.main)
+
+    def test_pause_menu_uses_escape_before_opening_tablet(self):
+        self.assertIn("розпізнано меню NG MP «Карта»", self.main)
+        self.assertIn("ESC — закрити меню карти та відкрити планшет", self.main)
+        self.assertIn("lambda seq=sequence_id: self._auto_refresh_send_key(seq, 0x1B)", self.main)
+        self.assertIn("1100, self._auto_refresh_open_tablet", self.main)
+
+    def test_timeout_recovery_prefers_escape_when_pause_menu_is_detected(self):
+        self.assertIn("if self._ngms_pause_map_menu_visible():", self.main)
+        self.assertIn("mode = 'escape'", self.main)
+        self.assertIn("self._auto_refresh_open_tablet(sequence_id)", self.main)
+
+    def test_telegram_and_purchase_flow_remain_present(self):
+        self.assertIn("class TelegramApiWorker(QThread)", self.main)
+        self.assertIn("CARD_CLICK → DETAIL_BUY → FINAL_CONFIRM", self.main)
+        self.assertIn("POST_PURCHASE_INTER_ACTION_PAUSE_SECONDS = 4.00", self.main)
+
+    def test_release_guard_requires_v1288(self):
+        self.assertIn("NG Market Scanner v1.2.88", self.main)
+        self.assertIn("NG Market Scanner v1.2.88", self.builder)
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
+''', encoding="utf-8", newline="\n")
+
+release_note = root / "docs" / "release" / "PAUSE_MAP_AUTO_ESC_v1.2.88_UA.txt"
+release_note.parent.mkdir(parents=True, exist_ok=True)
+release_note.write_text(
+    "NG Market Scanner v1.2.88 — автоматичний вихід з меню NG MP «Карта»\n\n"
+    "Коли під час відновлення ринку відображається меню паузи/карти NG MP, сканер шукає характерну панель вкладок у верхній частині екрана на різних масштабах. "
+    "Після позитивного розпізнавання він надсилає ESC, чекає 1100 мс, потім відкриває планшет і продовжує звичний шлях до Маркету → Транспорту.\n\n"
+    "Після трьох безпосередніх спроб використовується наявний контрольований recovery; невідомий екран не отримує довільних кліків. "
+    "Збережено Telegram-сповіщення, координати Full HD/2K, OCR/cache, телефонний recovery, 4-секундні паузи та ланцюжок покупки CARD_CLICK → DETAIL_BUY → FINAL_CONFIRM.\n",
+    encoding="utf-8",
+    newline="\n"
+)
+
+print("PATCH V1.2.88 PAUSE-MAP AUTO-ESC RECOVERY COMPLETE")
+# === END v1.2.88 PAUSE-MAP AUTO-ESC RECOVERY ===
