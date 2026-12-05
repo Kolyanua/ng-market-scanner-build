@@ -3342,7 +3342,7 @@ _pause_detector_v1289 = r'''    def _ngms_pause_map_menu_visible(self):
             import mss as _ngms_mss
             import numpy as _ngms_np
 
-            payloads = (__UA_B64__, __RU_B64__)
+            payloads = ("__UA_B64__", "__RU_B64__")
             templates = []
             for payload in payloads:
                 decoded = _ngms_b64.b64decode(payload)
