@@ -3499,7 +3499,7 @@ guard_method_v1289 = r'''    def _auto_refresh_guard_phone(self, sequence_id, co
             )
             self._auto_refresh_run_step(
                 sequence_id, 'ESC — закрити розпізнане вікно телефона',
-                lambda seq=sequence_id: self._auto_refresh_send_key(seq, 0x1B), 420,
+                lambda: self._auto_refresh_send_key(sequence_id, 0x1B), 420,
                 lambda seq=sequence_id: self._auto_refresh_guard_phone(seq, continuation, stage_label))
             return
         self._auto_refresh_phone_recovery_attempts = 0
@@ -3664,12 +3664,11 @@ class PauseMenuTabDetectionTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.main = (ROOT / "main.py").read_text(encoding="utf-8")
-        cls.source = (ROOT / ".github" / "patch_post_purchase_hotfix.py").read_text(encoding="utf-8")
 
     def test_localized_tab_signatures_include_both_observed_languages(self):
-        self.assertIn("_pause_tabs_ua_b64", cls_source := self.source)
-        self.assertIn("_pause_tabs_ru_b64", cls_source)
-        self.assertIn("Карta/Мапа", self.main) if "Карta/Мапа" in self.main else self.assertIn("Карта/Мапа", self.main)
+        self.assertIn("payloads = (", self.main)
+        self.assertIn("labeled-tab-strip", self.main)
+        self.assertIn("Карта/Мапа", self.main)
         self.assertIn("Статистика", self.main)
         self.assertIn("Редактор Rockstar", self.main)
 
