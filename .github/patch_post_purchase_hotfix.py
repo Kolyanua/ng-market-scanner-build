@@ -3708,3 +3708,284 @@ release_note.write_text(
 
 print("PATCH V1.2.89 TAB-LABEL PAUSE-MENU RECOVERY COMPLETE")
 # === END v1.2.89 TAB-LABEL PAUSE-MENU RECOVERY ===
+
+
+# === BEGIN v1.2.90 CANDIDATE-BOUND PURCHASE SAFETY ===
+# Incident addressed: when a listing disappears or cards shift after detection, a stale
+# CARD_CLICK coordinate followed by fixed Buy/Confirm coordinates can buy a different offer.
+# Keep the low-latency scan trigger, but never use the blind three-click chain for normal
+# catalog candidates. The normal path waits for the live green Buy CTA and validates details
+# against the exact candidate model, card price (±2%), and badge discount (±2 pp) first.
+p, data = read("main.py")
+
+def _v1290_replace_once(data, before, after, label):
+    count = data.count(before)
+    if count == 0 and after in data:
+        print("ALREADY SET v1.2.90 " + label)
+        return data
+    if count != 1:
+        raise RuntimeError("v1.2.90 refused ambiguous patch for " + label + ": " + str(count) + " matches")
+    print("PATCHED v1.2.90 " + label)
+    return data.replace(before, after, 1)
+
+candidate_validator = r'''    def _build_candidate_detail_validator(self, candidate):
+        """Validate the opened detail page against the exact market-grid candidate."""
+        core = load_external_scan_core()
+        snapshot = self._direct_green_settings_snapshot(core)
+        candidate = dict(candidate or {})
+        expected_model = str(candidate.get('catalog_model') or candidate.get('model') or '').strip()
+        try:
+            expected_price = int(candidate.get('price_value'))
+            expected_discount = int(candidate.get('discount_value'))
+        except (TypeError, ValueError):
+            raise RuntimeError('Ціль автокупівлі не має підтверджених моделі, ціни й знижки; покупку заблоковано.')
+        if not expected_model or expected_price <= 0 or expected_discount < 0:
+            raise RuntimeError('Ціль автокупівлі неповна; не можу безпечно звірити відкриту машину.')
+        target_hwnd = candidate.get('_target_hwnd') or self._scan_target_hwnd
+        all_models = list(snapshot['all_models'])
+        active_models = list(snapshot['active_models'])
+        rules = {k: dict(v) for k, v in snapshot['rules'].items()}
+        global_threshold = int(snapshot['global_threshold'])
+        model_thresholds = dict(snapshot['model_thresholds'])
+        blacklisted_models = set(snapshot['blacklisted_models'])
+        confidence_floor = float(snapshot['confidence_floor'])
+        normalize = getattr(core, 'normalize_vehicle_key', None)
+        if not callable(normalize):
+            raise RuntimeError('Ядро не підтримує нормалізацію моделей для перевірки цілі.')
+
+        def validate(_expected_discount, after_perf_counter=None):
+            check = core.validate_market_detail_screen(
+                all_models, active_models, rules, global_threshold, model_thresholds,
+                blacklisted_models, expected_discount,
+                target_hwnd=target_hwnd, confidence_floor=confidence_floor,
+                detail_frame_not_before=after_perf_counter)
+            if not bool((check or {}).get('ok')):
+                return dict(check or {'ok': False, 'reason': 'перевірка деталей не повернула результат'})
+            result = dict(check)
+            actual_model = str(result.get('catalog_model') or result.get('model') or '').strip()
+            if not actual_model or normalize(actual_model) != normalize(expected_model):
+                result.update({
+                    'ok': False, 'eligible': False,
+                    'reason': (f'відкрита інша пропозиція: очікувалася модель «{expected_model}», '
+                               f'а сторінка деталей показує «{actual_model or "не визначено"}»; '
+                               '«Купити» заблоковано')
+                })
+                return result
+
+            try:
+                actual_price = int(result.get('price_value'))
+            except (TypeError, ValueError):
+                actual_price = 0
+            allowed_price_delta = max(1, int(round(expected_price * 0.02)))
+            if actual_price <= 0 or abs(actual_price - expected_price) > allowed_price_delta:
+                result.update({
+                    'ok': False, 'eligible': False,
+                    'reason': (f'ціна відкритої пропозиції змінилася: картка {expected_price}, '
+                               f'деталі {actual_price or "не прочитано"}; допуск ±2%; '
+                               '«Купити» заблоковано')
+                })
+                return result
+
+            try:
+                actual_discount = int(result.get('discount_value'))
+            except (TypeError, ValueError):
+                actual_discount = -1
+            if actual_discount < 0 or abs(actual_discount - expected_discount) > 2:
+                result.update({
+                    'ok': False, 'eligible': False,
+                    'reason': (f'знижка відкритої пропозиції змінилася: картка -{expected_discount}%, '
+                               f'деталі -{actual_discount if actual_discount >= 0 else "не прочитано"}%; '
+                               'допуск ±2 в.п.; «Купити» заблоковано')
+                })
+                return result
+
+            result['candidate_identity_validation'] = 'model+price±2%+discount±2pp'
+            result['candidate_expected_model'] = expected_model
+            result['candidate_expected_price_value'] = expected_price
+            result['candidate_expected_discount_value'] = expected_discount
+            return result
+
+        return validate
+
+'''
+candidate_anchor = "    @staticmethod\n    def _purchase_attempt_key(candidate):\n"
+if "def _build_candidate_detail_validator(self, candidate):" not in data:
+    if data.count(candidate_anchor) != 1:
+        raise RuntimeError("v1.2.90 could not find insertion point for candidate detail validator")
+    data = data.replace(candidate_anchor, candidate_validator + candidate_anchor, 1)
+else:
+    print("ALREADY SET v1.2.90 candidate-bound detail validator")
+
+flow_anchor = (
+    "            auto_confirm_enabled = bool(self.settings.get('auto_confirm', False) and self.settings.get('auto_click', False))\n"
+    "            fast_coordinate_flow = bool(auto_confirm_enabled and not direct_mode)\n"
+    "            validator = self._build_direct_detail_validator(candidate) if direct_mode else None\n"
+)
+flow_replacement = (
+    "            auto_confirm_enabled = bool(self.settings.get('auto_confirm', False) and self.settings.get('auto_click', False))\n"
+    "            # Do not use the blind 3-click path for a catalog offer: a stale card coordinate\n"
+    "            # can land on a different car when a listing disappears or cards move.\n"
+    "            # Wait for the live Buy CTA and validate the opened detail page before any purchase click.\n"
+    "            fast_coordinate_flow = False\n"
+    "            validator = (self._build_direct_detail_validator(candidate) if direct_mode\n"
+    "                         else self._build_candidate_detail_validator(candidate))\n"
+)
+data = _v1290_replace_once(data, flow_anchor, flow_replacement,
+                           "route normal catalog purchases through live CTA + candidate-bound detail validation")
+
+data = _v1290_replace_once(
+    data,
+    "                expected_discount=candidate.get('discount_value') if direct_mode else None,\n",
+    "                expected_discount=candidate.get('discount_value'),\n",
+    "pass the detected badge discount to the pre-buy detail validator for normal candidates too"
+)
+write(p, data)
+
+# Version/title/diagnostic and build guard.
+p, data = read("main.py")
+data = _v1290_replace_once(
+    data,
+    "self.setWindowTitle('NG Market Scanner v1.2.89 — TAB-LABEL PAUSE-MENU RECOVERY + TELEGRAM NOTIFICATIONS / Full HD / 2K')",
+    "self.setWindowTitle('NG Market Scanner v1.2.90 — CANDIDATE-BOUND PURCHASE SAFETY + TAB-LABEL RECOVERY / Full HD / 2K')",
+    "set v1.2.90 application title"
+)
+data = _v1290_replace_once(
+    data,
+    "NG Market Scanner v1.2.89 — TAB-LABEL PAUSE-MENU RECOVERY + TELEGRAM NOTIFICATIONS.",
+    "NG Market Scanner v1.2.90 — CANDIDATE-BOUND PURCHASE SAFETY + TAB-LABEL PAUSE-MENU RECOVERY.",
+    "update v1.2.90 startup log"
+)
+write(p, data)
+
+p, builder = read("build_single_exe_internal.bat")
+builder = _v1290_replace_once(
+    builder,
+    'findstr /C:"NG Market Scanner v1.2.89" main.py >nul',
+    'findstr /C:"NG Market Scanner v1.2.90" main.py >nul',
+    "accept v1.2.90 source title in official build"
+)
+builder = _v1290_replace_once(
+    builder,
+    "echo [ERROR] Main source is not the v1.2.89 tab-label pause-menu recovery and Telegram notifications release.",
+    "echo [ERROR] Main source is not the v1.2.90 candidate-bound purchase safety and tab-label recovery release.",
+    "update build guard diagnostic"
+)
+write(p, builder)
+
+for rel, contents in (
+    ("VERSION", "1.2.90\n"),
+    ("docs/release/VERSION.txt", "NG Market Scanner v1.2.90 — CANDIDATE-BOUND PURCHASE SAFETY + TAB-LABEL PAUSE-MENU RECOVERY\n"),
+):
+    version_path = root / rel
+    if version_path.is_file():
+        version_path.write_text(contents, encoding="utf-8", newline="\n")
+
+# Update prior tests that assert the prior application title.
+for rel in (
+    "tests/test_v1259_parallel_detail_fastpath.py",
+    "tests/test_v1284_post_purchase_4s_tablet_refresh.py",
+    "tests/test_v1286_adaptive_auto_refresh_recovery.py",
+    "tests/test_v1287_telegram_notifications.py",
+    "tests/test_v1288_pause_map_auto_esc.py",
+    "tests/test_v1289_pause_menu_tab_detection.py",
+):
+    path = root / rel
+    if not path.is_file():
+        continue
+    test_data = path.read_text(encoding="utf-8")
+    old_title = "NG Market Scanner v1.2.89 — TAB-LABEL PAUSE-MENU RECOVERY"
+    new_title = "NG Market Scanner v1.2.90 — CANDIDATE-BOUND PURCHASE SAFETY"
+    if old_title in test_data:
+        test_data = test_data.replace(old_title, new_title)
+    old_version = "NG Market Scanner v1.2.89"
+    new_version = "NG Market Scanner v1.2.90"
+    if old_version in test_data:
+        test_data = test_data.replace(old_version, new_version)
+    path.write_text(test_data, encoding="utf-8", newline="\n")
+    print("UPDATED v1.2.90 version assertions in " + rel)
+
+# Replace the old contract that explicitly expected blind normal catalog buying.
+p, test_data = read("tests/test_v1271_coordinate_fast_flow.py")
+old_test = """    def test_fast_flow_remains_limited_to_preflight_candidates_with_auto_confirm(self):
+        self.assertIn('fast_coordinate_flow = bool(auto_confirm_enabled and not direct_mode)', self.main)
+        self.assertIn('fast_coordinate_flow=fast_coordinate_flow', self.main)
+        self.assertIn('EXPECTED_FAST_COORDINATE_FLOW_VERSION', self.main)
+"""
+new_test = """    def test_normal_catalog_purchase_disables_blind_fast_flow(self):
+        self.assertIn('fast_coordinate_flow = False', self.main)
+        self.assertIn('validator = (self._build_direct_detail_validator(candidate) if direct_mode', self.main)
+        self.assertIn('else self._build_candidate_detail_validator(candidate))', self.main)
+        self.assertIn('fast_coordinate_flow=fast_coordinate_flow', self.main)
+        self.assertIn('EXPECTED_FAST_COORDINATE_FLOW_VERSION', self.main)
+"""
+test_data = _v1290_replace_once(test_data, old_test, new_test,
+                                "replace old fast-buy contract with the safe normal-catalog behavior")
+write(p, test_data)
+
+test_path = root / "tests" / "test_v1290_candidate_bound_purchase_safety.py"
+test_path.write_text(r'''import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+
+class CandidateBoundPurchaseSafetyTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.main = (ROOT / "main.py").read_text(encoding="utf-8")
+        cls.actions = (ROOT / "scanner_actions.py").read_text(encoding="utf-8")
+        cls.builder = (ROOT / "build_single_exe_internal.bat").read_text(encoding="utf-8")
+
+    def test_normal_catalog_autobuy_never_uses_blind_three_click_flow(self):
+        self.assertIn("fast_coordinate_flow = False", self.main)
+        self.assertIn("validator = (self._build_direct_detail_validator(candidate) if direct_mode", self.main)
+        self.assertIn("else self._build_candidate_detail_validator(candidate))", self.main)
+        self.assertIn("expected_discount=candidate.get('discount_value')", self.main)
+
+    def test_candidate_validator_requires_model_price_and_discount(self):
+        section = self.main[self.main.index("def _build_candidate_detail_validator(self, candidate):"):
+                            self.main.index("@staticmethod\n    def _purchase_attempt_key(candidate):")]
+        self.assertIn("expected_model", section)
+        self.assertIn("expected_price", section)
+        self.assertIn("expected_discount", section)
+        self.assertIn("normalize(actual_model) != normalize(expected_model)", section)
+        self.assertIn("allowed_price_delta", section)
+        self.assertIn("abs(actual_discount - expected_discount) > 2", section)
+
+    def test_wrong_model_price_or_discount_is_rejected_before_buy(self):
+        worker = self.actions[self.actions.index("def run(self):"):]
+        self.assertIn("validation_done.wait()", worker)
+        self.assertIn("if not bool(self.validated_details.get('ok'))", worker)
+        self.assertLess(worker.index("if not bool(self.validated_details.get('ok'))"),
+                        worker.index("STEP 2/3 CLICK: DETAIL_BUY"))
+        self.assertIn("DETAIL_TRANSITION_MS", self.actions)
+
+    def test_existing_three_click_fast_implementation_is_not_used_by_normal_scan(self):
+        self.assertIn("def _run_fast_coordinate_flow(", self.actions)
+        main_flow = self.main[self.main.index("def _start_purchase_action(self, candidate):"):
+                              self.main.index("def _resume_send_game_click", self.main.index("def _start_purchase_action(self, candidate):"))]
+        self.assertIn("fast_coordinate_flow = False", main_flow)
+        self.assertNotIn("fast_coordinate_flow = bool(auto_confirm_enabled and not direct_mode)", main_flow)
+
+    def test_purchase_logging_keeps_clicks_distinct_from_server_confirmation(self):
+        self.assertIn("SENT", self.actions)
+        self.assertIn("Результат сервера навмисно не перевірявся", self.actions)
+        self.assertIn("NG Market Scanner v1.2.90", self.main)
+        self.assertIn("NG Market Scanner v1.2.90", self.builder)
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
+''', encoding="utf-8", newline="\n")
+
+release_note = root / "docs" / "release" / "CANDIDATE_BOUND_PURCHASE_SAFETY_v1.2.90_UA.txt"
+release_note.parent.mkdir(parents=True, exist_ok=True)
+release_note.write_text(
+    "NG Market Scanner v1.2.90 — захист від покупки іншої пропозиції\n\n"
+    "Причина виправлення: попередній стандартний автокупівельний шлях міг відправити CARD_CLICK → DETAIL_BUY → FINAL_CONFIRM без перевірки, чи відкрилася та сама пропозиція. Якщо лот зникав або картки зміщувалися, за старими координатами могла відкриватися й купуватися інша машина.\n\n"
+    "Зміни: стандартний автокупівельний шлях більше не використовує сліпий трьохкліковий FAST FLOW. Після кліку по картці він чекає появи живої зеленої кнопки «Купити», паралельно перевіряє деталі, а до кнопки «Купити» допускає лише тоді, коли модель збігається з кандидатом, ціна — у межах ±2%, а знижка — у межах ±2 відсоткових пункти. Якщо оголошення зникло, відкрилася інша модель або ціна/знижка змінилися, «Купити» та фінальне підтвердження не надсилаються.\n\n"
+    "Компроміс: захищений шлях може бути повільнішим на час перемальовування й OCR деталей, але ставить захист від хибної покупки вище за номінальний таймінг у 130–250 мс. Збережено Telegram, адаптивне відновлення меню, OCR/cache, 4-секундні паузи та координати FHD/2K.\n",
+    encoding="utf-8",
+    newline="\n"
+)
+
+print("PATCH V1.2.90 CANDIDATE-BOUND PURCHASE SAFETY COMPLETE")
+# === END v1.2.90 CANDIDATE-BOUND PURCHASE SAFETY ===
