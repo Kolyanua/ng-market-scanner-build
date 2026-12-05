@@ -3639,7 +3639,7 @@ class PauseMapAutoEscTests(unittest.TestCase):
     def test_failed_pause_menu_recovery_never_clicks_unknown_screen(self):
         self.assertIn("не продовжую кліки по невідомому екрану", self.main)
         self.assertIn("self._abort_auto_refresh_sequence(", self.main)
-        self.assertIn("безпечно", self.main.lower())
+        self.assertIn("безпечні кліки не виконувалися", self.main.lower())
 
     def test_telegram_and_purchase_chain_remain_present(self):
         self.assertIn("class TelegramApiWorker(QThread)", self.main)
