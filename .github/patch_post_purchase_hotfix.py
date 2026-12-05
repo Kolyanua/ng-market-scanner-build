@@ -3589,7 +3589,17 @@ for rel, before, after in (
      "NG Market Scanner v1.2.88", "NG Market Scanner v1.2.89"),
 ):
     p, test_data = read(rel)
-    test_data = _v1289_replace_once(test_data, before, after, "update " + rel + " version")
+    if rel == "tests/test_v1287_telegram_notifications.py":
+        # This contract asserts the application version in both main.py and the builder guard.
+        if before in test_data:
+            test_data = test_data.replace(before, after)
+            print("PATCHED v1.2.89 all version assertions in " + rel)
+        elif after in test_data:
+            print("ALREADY UPDATED v1.2.89 " + rel)
+        else:
+            raise RuntimeError("v1.2.89 could not update version assertions in " + rel)
+    else:
+        test_data = _v1289_replace_once(test_data, before, after, "update " + rel + " version")
     write(p, test_data)
 
 # Replace the v1.2.88 detector contract with the expanded v1.2.89 test.
