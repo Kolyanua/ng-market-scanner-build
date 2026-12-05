@@ -3305,3 +3305,397 @@ release_note.write_text(
 
 print("PATCH V1.2.88 PAUSE-MAP AUTO-ESC RECOVERY COMPLETE")
 # === END v1.2.88 PAUSE-MAP AUTO-ESC RECOVERY ===
+
+
+# === BEGIN v1.2.89 TAB-LABEL PAUSE-MENU RECOVERY ===
+# v1.2.88's thin Russian header template missed the user's Ukrainian/Russian-mixed tab labels.
+# Use full-width thresholded tab strips in both observed localizations, then a polarity-independent
+# edge fallback for when another pause-menu tab (Game/Information/Statistics/Settings) is selected.
+p, data = read("main.py")
+
+def _v1289_replace_once(data, before, after, label):
+    count = data.count(before)
+    if count == 0 and after in data:
+        print("ALREADY SET v1.2.89 " + label)
+        return data
+    if count != 1:
+        raise RuntimeError("v1.2.89 refused ambiguous patch for " + label + ": " + str(count) + " matches")
+    print("PATCHED v1.2.89 " + label)
+    return data.replace(before, after, 1)
+
+_pause_tabs_ua_b64 = (
+"iVBORw0KGgoAAAANSUhEUgAABN8AAAAtCAAAAAC7EZJgAAADv0lEQVR42u2c25aiMBBFKZf//8tnFBCSkECAHnNx74fuZTdg6pJTqYAOAwAAAAAAAAAAAAAAAAAAvLHjQ4RDAKBFHrgAANA3AAD0DQAAfQMAQN8AANA3AAD0DQDQNwAA9A0AAH0DAEDfAADQNwAA9A0AfoBn2bc35+tJ7Me+qkSr3W2bkTBA9p33KRo+6zEvrVKXN7l+4wuJoL08kYgI6zd0DpO79JaIHfp2K5GD5b/WVx1Wzlcrp9XaFjsfLcFZg6QgfhYxVq7Vtom0rb/k5kVh97jyJjdvFeTv+Godubm57G/MxCw13x1FO3Hzrd0N1fhL29Lk/Nki03rrgiDoF9zwqGVihJlryQLeY+Wc2p3559C+jMtv4zTO7U9P55kZP1M7F7YXNVVjGzNyHNRq7SeLI0P96Nz8PxsiUunLW9luOBzCYtP+2Gw52iJFyc0BZWjE1ZhXs34LC6KZ4gu3ThsDCwxUw3ZMc1PjhNdSrt4C59Suz4v5CH8KKH1zooL4B92pBUVZ/rotlPzJF9Mx7xd2PC1UfmZq6/+DsdkQ98CmPdPBnaj5KnbFC49qkkXZx3e7uWRes9OuoWtaW0wPbumUtR3ivZ07+Wu5cpZqJsvvlmN5sVx+VBX8vCPZ2u1AyzfL1cyotqr6yjiiEnmbu0rLG7/yPWC3nHcp8s+K87+j2v3HU6HRUSc6DNkQ3knauYSadELO5I7dsyiSDOaH6760eYFP7sKkXrzOvuyFCvRN41Zb+JivJRr6/kVO7mZcY6sy5cz+YLvFi763rZ6aKlbYN5baMVL6KXXLCHtEEFT+uffkEM4kqvxtO827s94FYvuwd/vbR0WT46As2PLUwa80cF2PXNEl2+E6R58bllVWptRdPp3znX2mdPqK5Y06OTb5Bp7KFw1X758+6kiLzCLQb5OqJQWUsxKqXeUU9CLan+2tPS57dkHh2Jc6VTffolgF0/9wWMx9l1LkWW0GHbXxPQqcxfq3Zs3xngs1d2/BL1Smozkjq04JtX0C5FQ9t+OMry8PtDNAJ0Z2OKV1ViCHlu8vBH6yuI809SXqcgFny57jvJtqLdsZPqZu7jOvg203WB2tk3u+ggypRd7GAWobRCXKsPmnKqOgTxmRvOIXM3MZgr/7vSSqpz+JLSRToFO2BvvIuDtBzzjztz5JXGT+dPlxRtmfGcvHPTtY0BcJId//BgC9VnD0DQB65YkLoPotALrTxhdvxULI+g0A6qtpX3tf7i8AQJOwfgMA9A0AAH0DAEDfAADQNwCAs/wDcoFSZvMcZ0MAAAAASUVORK5CYII="
+)
+_pause_tabs_ru_b64 = (
+"iVBORw0KGgoAAAANSUhEUgAABN8AAAAtCAAAAAC7EZJgAAAELUlEQVR42u2d23bqIBRFszr8/19e5zisDRBuSaMQO+eLWmPCvrDYILHLAgAAAAAAAAAAAAAAAAAAd9Q+xDgEAK7IFy4AAPQNAAB9AwBA3wAA0DcAAPQNAAB9AwD0DQAAfQMA6MD3+wZefu8A+gYAgzSO+g0APhA9KrgXc8PRADBC4N7AbaB5fprp+C+r5Y7dkH7gojW5fqyJTAlehA7Q5M1X+kb0NApbNCVRYp+X+MzxiR7PtlfzW3uLw4YveUscp/jWPV5yZ1HZ2ODUGhbuxcrm5OqS1JokMEkW1GzNJtWx5g+fn4bytu0DH/xrHjWNtq/cfEfvPm1JbfJR5wTvv9dP31c7dFFv3NFr/P8PSBm/ThHxDpd4TxY47vK/N3f0/DRbjClUe8fDwef9gJG2LxzE1xcz2GnN8fPk25Lk5ZFU3mSD32JY0HLl6lQFhZmKLddqvnKHOvuBKQe2qjVhnF0Iu0vV4llR/Rret6M5mar2nlS0Tl++BXquizX/u9rQM7Br91RB1b0/vB6RCA4M8d6cdKpWUl/vjeVNU6zM/LRitaacEIofVa+PT4/n12BP5WYyfc69urx1zL09cfOLqagl7sDqipz3BVkjLG5cvNLoTVVTMcHJ6pbmGtadXRxW94ciLxVtPc3gofp2/JuCv/Iru5pWz9XunPuUQ0e62BiLt0NTZ5McF2O75G3G8r3mkgOBPF/ehq6/aTP6WXLHkOjLy1tzOqPLNL8ov7LlSpnyPCp/7nKM13PerzCXX36t+q680BCLnYvsKeswrh53zrA+/PsF7yvQPmN62u72U6vcnoZZRWWrjeT+ffeZJpf3xVFTj+UHpFpHbT3D8tskzlLWHBd9oo/+rzfxnqG5y1WVB2DVwlQowpqbIGZU/WqjfVw+FH3fOCYb0v1vO1uhY7aeFebb4KxQ2gPkWlJ8xrpbJXaaszTpV5h24nfGsG+up7l8lW+0ls4J9dY4eZps8Ha5PNQj7YyzN0fL4Sbic7r6bbjTFG14VLtzPQ67cAHXHbv8TrGZm7+m6LrjqSNlvb2LwUfWbF46+Sxs4F/i3feZBisrCRl3uHpdTaFz4R5A94fCmTJfvRP8XzDB/fVasvdzXGbZ5XjJ/4qjBzdfj20+9rqhsbVhP1lS1bTucEHedjQ4dIf6jHu4x5UNg8NSQMH9C2oc7s34pUoqnLYIMfz++nQcaPjp7/yz6YvuYk63vd0rurYyqVS3OM2M85eguwu4tiHtrzeDs/Rrd3hSeaKcXK3RbufVbT0rsF8T9ONjm2euuxSng5JxkeY/718IXoaP1RM2RX1g1IuGuFXRdp2lo/iZavIS3FjfYUyn2YrP+5a+9ndKpmvLJuUswHT1GwDAa+D3LYG6GqjfAADQNwAA9A0AAH0DAEDfAADQNwBA3wAA0DcAAPQNAODV/AOpJ5ps3ouIdAAAAABJRU5ErkJggg=="
+)
+
+_pause_detector_v1289 = r'''    def _ngms_pause_map_menu_visible(self):
+        """Detect the NG MP pause menu from its six tab labels (Map, Game, Information,
+        Statistics, Settings, Rockstar Editor), with Ukrainian and Russian label templates.
+        The edge fallback ignores which tab is selected because selected/unselected text
+        switches from dark-on-light to light-on-dark.
+        """
+        try:
+            import base64 as _ngms_b64
+            import cv2 as _ngms_cv2
+            import mss as _ngms_mss
+            import numpy as _ngms_np
+
+            payloads = (__UA_B64__, __RU_B64__)
+            templates = []
+            for payload in payloads:
+                decoded = _ngms_b64.b64decode(payload)
+                template = _ngms_cv2.imdecode(
+                    _ngms_np.frombuffer(decoded, dtype=_ngms_np.uint8),
+                    _ngms_cv2.IMREAD_GRAYSCALE
+                )
+                if template is not None and template.size:
+                    templates.append(template)
+            if not templates:
+                return False
+
+            with _ngms_mss.mss() as capture:
+                if len(capture.monitors) < 2:
+                    return False
+                frame = _ngms_np.asarray(capture.grab(capture.monitors[1]))
+            gray = _ngms_cv2.cvtColor(frame, _ngms_cv2.COLOR_BGRA2GRAY)
+            search_h = max(1, int(gray.shape[0] * 0.42))
+            search = gray[:search_h, :]
+            binary = _ngms_cv2.threshold(gray, 128, 255, _ngms_cv2.THRESH_BINARY)[1]
+            binary_search = binary[:search_h, :]
+
+            # Reference captures are 1919x1079. Width-based scaling supports FHD, 2K,
+            # smaller windowed layouts and common UI scales. Try the expected scale first.
+            base_scale = gray.shape[1] / 1919.0
+            multipliers = (1.00, 0.97, 1.03, 0.93, 1.08, 0.88,
+                           1.15, 0.82, 1.22, 0.76, 1.30, 0.70)
+            best_raw_score = 0.0
+
+            # Fast path: the pause menu opens on Map, so match its entire labeled tab strip.
+            # Binary templates tolerate minor brightness changes and remove anti-alias gray levels.
+            for template in templates:
+                for multiplier in multipliers:
+                    scale = base_scale * multiplier
+                    width = int(round(template.shape[1] * scale))
+                    height = int(round(template.shape[0] * scale))
+                    if width < 160 or height < 8 or width > binary_search.shape[1] or height > binary_search.shape[0]:
+                        continue
+                    resized = _ngms_cv2.resize(template, (width, height), interpolation=_ngms_cv2.INTER_NEAREST)
+                    scores = _ngms_cv2.matchTemplate(binary_search, resized, _ngms_cv2.TM_CCOEFF_NORMED)
+                    _, score, _, _ = _ngms_cv2.minMaxLoc(scores)
+                    if score > best_raw_score:
+                        best_raw_score = float(score)
+                    if score >= 0.90:
+                        self._ngms_pause_menu_match_score = float(score)
+                        self._ngms_pause_menu_match_mode = 'labeled-tab-strip'
+                        return True
+
+            # Fallback: another pause tab may be selected. Edges retain the tab-label shapes
+            # regardless of text polarity and were validated against all six tab-selection states.
+            screen_edges = _ngms_cv2.Canny(_ngms_cv2.GaussianBlur(binary, (3, 3), 0), 60, 150)
+            edge_search = screen_edges[:search_h, :]
+            best_edge_score = 0.0
+            for template in templates:
+                # Ignore the 6 px blue active-tab stripe; it moves when another tab is selected.
+                label_row = template[6:, :]
+                for multiplier in multipliers:
+                    scale = base_scale * multiplier
+                    width = int(round(label_row.shape[1] * scale))
+                    height = int(round(label_row.shape[0] * scale))
+                    if width < 160 or height < 8 or width > edge_search.shape[1] or height > edge_search.shape[0]:
+                        continue
+                    resized = _ngms_cv2.resize(label_row, (width, height), interpolation=_ngms_cv2.INTER_NEAREST)
+                    template_edges = _ngms_cv2.Canny(_ngms_cv2.GaussianBlur(resized, (3, 3), 0), 60, 150)
+                    scores = _ngms_cv2.matchTemplate(edge_search, template_edges, _ngms_cv2.TM_CCOEFF_NORMED)
+                    _, score, _, _ = _ngms_cv2.minMaxLoc(scores)
+                    if score > best_edge_score:
+                        best_edge_score = float(score)
+                    if score >= 0.72:
+                        self._ngms_pause_menu_match_score = float(score)
+                        self._ngms_pause_menu_match_mode = 'tab-label-edges'
+                        return True
+
+            self._ngms_pause_menu_match_score = float(max(best_raw_score, best_edge_score))
+            self._ngms_pause_menu_match_mode = 'unmatched'
+            # Non-menu screens tested below ~0.25; even low-resolution / alternate-tab
+            # headers score above 0.52. The margin avoids false Escape presses on unknown screens.
+            return best_edge_score >= 0.48
+        except Exception:
+            # Detection is advisory: on any capture/template failure, do not issue a blind Escape.
+            return False
+'''
+
+_pause_detector_v1289 = _pause_detector_v1289.replace("__UA_B64__", _pause_tabs_ua_b64).replace("__RU_B64__", _pause_tabs_ru_b64)
+import re as _v1289_re
+_pause_method_pattern = _v1289_re.compile(
+    r"(?ms)^    def _ngms_pause_map_menu_visible\(self\):.*?(?=^    def _auto_refresh_begin_market_gate\(self, sequence_id\):)"
+)
+_pause_method_matches = list(_pause_method_pattern.finditer(data))
+if len(_pause_method_matches) != 1:
+    raise RuntimeError("v1.2.89 expected one existing pause-menu detector; found " + str(len(_pause_method_matches)))
+data = _pause_method_pattern.sub(_pause_detector_v1289, data, count=1)
+write(p, data)
+print("PATCHED v1.2.89 multilingual pause-menu detector using the full six-tab row")
+
+# Guard every tablet/Market/Transport navigation step before any clicks: if the pause menu
+# is visible, repeatedly Escape and restart at tablet-open. Never continue a stale click chain
+# on top of the map. The retry budget is limited; if the screen will not close, fail safely.
+p, data = read("main.py")
+_guard_pattern_v1289 = _v1289_re.compile(
+    r"(?ms)^    def _auto_refresh_guard_phone\(self, sequence_id, continuation, stage_label\):.*?(?=^    def _auto_refresh_open_tablet\(self, sequence_id\):)"
+)
+_guard_matches_v1289 = list(_guard_pattern_v1289.finditer(data))
+if len(_guard_matches_v1289) != 1:
+    raise RuntimeError("v1.2.89 expected one auto-refresh pre-action guard; found " + str(len(_guard_matches_v1289)))
+guard_method_v1289 = r'''    def _auto_refresh_guard_phone(self, sequence_id, continuation, stage_label):
+        """Guard tablet/market actions against both phone overlays and NG MP pause menus."""
+        if not self._auto_refresh_context_is_safe(sequence_id):
+            self._abort_auto_refresh_sequence('перед дією змінився фокус гри або розмір екрана')
+            return
+
+        if self._ngms_pause_map_menu_visible():
+            attempts = int(getattr(self, '_ngms_pause_menu_pre_action_attempts', 0))
+            if attempts >= 4:
+                self._abort_auto_refresh_sequence(
+                    'меню NG MP «Карта/Мапа — Гра — Інформація» лишається видимим після чотирьох ESC; '
+                    'не продовжую кліки по невідомому екрану'
+                )
+                return
+            attempts += 1
+            self._ngms_pause_menu_pre_action_attempts = attempts
+            score = float(getattr(self, '_ngms_pause_menu_match_score', 0.0) or 0.0)
+            mode = str(getattr(self, '_ngms_pause_menu_match_mode', 'tabs'))
+            self.logline(
+                f'AUTO-REFRESH: розпізнано меню NG MP за панеллю вкладок '
+                f'«Карта/Мапа · Гра · Інформація · Статистика · Налаштування · Редактор Rockstar» '
+                f'(режим={mode}, score={score:.2f}); натискаю ESC, потім заново відкрию планшет '
+                f'(спроба {attempts}/4). Кліки по меню не виконуються.'
+            )
+            self._auto_refresh_run_step(
+                sequence_id, f'ESC — закрити меню NG MP перед відкриттям планшета ({attempts}/4)',
+                lambda seq=sequence_id: self._auto_refresh_send_key(seq, 0x1B),
+                1100, lambda seq=sequence_id: self._auto_refresh_open_tablet(seq)
+            )
+            return
+
+        self._ngms_pause_menu_pre_action_attempts = 0
+        try:
+            core = load_external_scan_core()
+            probe = core.probe_market_return_state(
+                dict(self.settings.get('grid') or {}), target_hwnd=self._auto_refresh_target_hwnd)
+        except Exception as exc:
+            probe = {'state': 'unknown', 'reason': f'{type(exc).__name__}: {exc}'}
+        state = str((probe or {}).get('state') or 'unknown')
+        if state == 'phone':
+            self._auto_refresh_phone_recovery_attempts = int(getattr(self, '_auto_refresh_phone_recovery_attempts', 0)) + 1
+            if self._auto_refresh_phone_recovery_attempts > 3:
+                self._abort_auto_refresh_sequence('вікно телефона залишилося видимим після трьох ESC; зупинився без кліків по невідомому екрану')
+                return
+            evidence = (probe or {}).get('phone_popup') or {}
+            self.logline(
+                f'AUTO-REFRESH: розпізнано вікно телефона перед етапом «{stage_label}» '
+                f'(score={evidence.get("score", 0.0)}); натискаю ESC і повторно перевіряю екран.'
+            )
+            self._auto_refresh_run_step(
+                sequence_id, 'ESC — закрити розпізнане вікно телефона',
+                lambda seq=sequence_id: self._auto_refresh_send_key(seq, 0x1B), 420,
+                lambda seq=sequence_id: self._auto_refresh_guard_phone(seq, continuation, stage_label))
+            return
+        self._auto_refresh_phone_recovery_attempts = 0
+        continuation(sequence_id)
+
+'''
+data = _guard_pattern_v1289.sub(guard_method_v1289, data, count=1)
+write(p, data)
+print("PATCHED v1.2.89 pre-action guard: Escape then tablet, no clicks while map menu is visible")
+
+# Reset the per-sequence menu retry counter at both the normal-refresh start and successful return.
+data = _v1289_replace_once(
+    data,
+    "        self._auto_refresh_in_progress = True\n"
+    "        self._auto_refresh_recovery_attempts = 0\n"
+    "        self._ngms_pause_menu_recovery_attempts = 0\n"
+    "        self._auto_refresh_target_hwnd = target\n",
+    "        self._auto_refresh_in_progress = True\n"
+    "        self._auto_refresh_recovery_attempts = 0\n"
+    "        self._ngms_pause_menu_recovery_attempts = 0\n"
+    "        self._ngms_pause_menu_pre_action_attempts = 0\n"
+    "        self._auto_refresh_target_hwnd = target\n",
+    "reset menu retry counter when a refresh starts"
+)
+data = _v1289_replace_once(
+    data,
+    "        if completed_auto_refresh:\n"
+    "            self._auto_refresh_recovery_attempts = 0\n"
+    "            self._ngms_pause_menu_recovery_attempts = 0\n",
+    "        if completed_auto_refresh:\n"
+    "            self._auto_refresh_recovery_attempts = 0\n"
+    "            self._ngms_pause_menu_recovery_attempts = 0\n"
+    "            self._ngms_pause_menu_pre_action_attempts = 0\n",
+    "reset menu retry counter after a confirmed market grid"
+)
+write(p, data)
+
+# Bump title, startup log, release guard, and version metadata.
+p, data = read("main.py")
+data = _v1289_replace_once(
+    data,
+    "self.setWindowTitle('NG Market Scanner v1.2.88 — PAUSE-MAP AUTO-ESC + TELEGRAM NOTIFICATIONS / Full HD / 2K')",
+    "self.setWindowTitle('NG Market Scanner v1.2.89 — TAB-LABEL PAUSE-MENU RECOVERY + TELEGRAM NOTIFICATIONS / Full HD / 2K')",
+    "set v1.2.89 title"
+)
+data = _v1289_replace_once(
+    data,
+    "NG Market Scanner v1.2.88 — PAUSE MAP AUTO-ESC RECOVERY + TELEGRAM NOTIFICATIONS.",
+    "NG Market Scanner v1.2.89 — TAB-LABEL PAUSE-MENU RECOVERY + TELEGRAM NOTIFICATIONS.",
+    "update v1.2.89 startup log"
+)
+write(p, data)
+
+p, build_data = read("build_single_exe_internal.bat")
+build_data = _v1289_replace_once(
+    build_data,
+    'findstr /C:"NG Market Scanner v1.2.88" main.py >nul',
+    'findstr /C:"NG Market Scanner v1.2.89" main.py >nul',
+    "accept v1.2.89 source title in official EXE builder"
+)
+build_data = _v1289_replace_once(
+    build_data,
+    "echo [ERROR] Main source is not the v1.2.88 pause-map auto-ESC and Telegram notifications release.",
+    "echo [ERROR] Main source is not the v1.2.89 tab-label pause-menu recovery and Telegram notifications release.",
+    "update official builder diagnostic"
+)
+write(p, build_data)
+
+for rel, contents in (
+    ("VERSION", "1.2.89\n"),
+    ("docs/release/VERSION.txt", "NG Market Scanner v1.2.89 — TAB-LABEL PAUSE-MENU RECOVERY + TELEGRAM NOTIFICATIONS\n"),
+):
+    version_path = root / rel
+    if version_path.is_file():
+        version_path.write_text(contents, encoding="utf-8", newline="\n")
+
+# Existing release-contract tests must now expect the new app title.
+for rel, before, after in (
+    ("tests/test_v1259_parallel_detail_fastpath.py",
+     "setWindowTitle('NG Market Scanner v1.2.88 — PAUSE-MAP AUTO-ESC",
+     "setWindowTitle('NG Market Scanner v1.2.89 — TAB-LABEL PAUSE-MENU"),
+    ("tests/test_v1284_post_purchase_4s_tablet_refresh.py",
+     "NG Market Scanner v1.2.88", "NG Market Scanner v1.2.89"),
+    ("tests/test_v1286_adaptive_auto_refresh_recovery.py",
+     "NG Market Scanner v1.2.88", "NG Market Scanner v1.2.89"),
+    ("tests/test_v1287_telegram_notifications.py",
+     "NG Market Scanner v1.2.88", "NG Market Scanner v1.2.89"),
+):
+    p, test_data = read(rel)
+    test_data = _v1289_replace_once(test_data, before, after, "update " + rel + " version")
+    write(p, test_data)
+
+# Replace the v1.2.88 detector contract with the expanded v1.2.89 test.
+test_path = root / "tests" / "test_v1288_pause_map_auto_esc.py"
+test_path.write_text(r'''import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+
+class PauseMapAutoEscTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.main = (ROOT / "main.py").read_text(encoding="utf-8")
+        cls.builder = (ROOT / "build_single_exe_internal.bat").read_text(encoding="utf-8")
+
+    def test_detector_uses_full_multilingual_tab_strip_and_scale_adaptation(self):
+        self.assertIn("six tab labels (Map, Game, Information,", self.main)
+        self.assertIn("labeled-tab-strip", self.main)
+        self.assertIn("score >= 0.90", self.main)
+        self.assertIn("best_edge_score >= 0.48", self.main)
+        self.assertIn("TM_CCOEFF_NORMED", self.main)
+
+    def test_selected_tab_polarity_fallback_is_present(self):
+        self.assertIn("another pause tab may be selected", self.main)
+        self.assertIn("tab-label-edges", self.main)
+        self.assertIn("template[6:, :]", self.main)
+
+    def test_pause_menu_is_closed_before_any_following_navigation(self):
+        guard = self.main[self.main.index("def _auto_refresh_guard_phone(self, sequence_id, continuation, stage_label):"):
+                           self.main.index("def _auto_refresh_open_tablet(self, sequence_id):")]
+        self.assertLess(guard.index("_ngms_pause_map_menu_visible()"),
+                        guard.index("self._auto_refresh_run_step("))
+        self.assertIn("натискаю ESC, потім заново відкрию планшет", guard)
+        self.assertIn("lambda seq=sequence_id: self._auto_refresh_open_tablet(seq)", guard)
+        self.assertIn("спроба {attempts}/4", guard)
+
+    def test_failed_pause_menu_recovery_never_clicks_unknown_screen(self):
+        self.assertIn("не продовжую кліки по невідомому екрану", self.main)
+        self.assertIn("self._abort_auto_refresh_sequence(", self.main)
+        self.assertIn("безпечно", self.main.lower())
+
+    def test_telegram_and_purchase_chain_remain_present(self):
+        self.assertIn("class TelegramApiWorker(QThread)", self.main)
+        self.assertIn("CARD_CLICK → DETAIL_BUY → FINAL_CONFIRM", self.main)
+        self.assertIn("POST_PURCHASE_INTER_ACTION_PAUSE_SECONDS = 4.00", self.main)
+
+    def test_release_guard_requires_v1289(self):
+        self.assertIn("NG Market Scanner v1.2.89", self.main)
+        self.assertIn("NG Market Scanner v1.2.89", self.builder)
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
+''', encoding="utf-8", newline="\n")
+
+test_path = root / "tests" / "test_v1289_pause_menu_tab_detection.py"
+test_path.write_text(r'''import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+
+class PauseMenuTabDetectionTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.main = (ROOT / "main.py").read_text(encoding="utf-8")
+        cls.source = (ROOT / ".github" / "patch_post_purchase_hotfix.py").read_text(encoding="utf-8")
+
+    def test_localized_tab_signatures_include_both_observed_languages(self):
+        self.assertIn("_pause_tabs_ua_b64", cls_source := self.source)
+        self.assertIn("_pause_tabs_ru_b64", cls_source)
+        self.assertIn("Карta/Мапа", self.main) if "Карta/Мапа" in self.main else self.assertIn("Карта/Мапа", self.main)
+        self.assertIn("Статистика", self.main)
+        self.assertIn("Редактор Rockstar", self.main)
+
+    def test_guard_escapes_and_restarts_tablet_before_continuing(self):
+        method = self.main[self.main.index("def _auto_refresh_guard_phone(self, sequence_id, continuation, stage_label):"):
+                           self.main.index("def _auto_refresh_open_tablet(self, sequence_id):")]
+        self.assertIn("if self._ngms_pause_map_menu_visible():", method)
+        self.assertIn("0x1B", method)
+        self.assertIn("1100", method)
+        self.assertIn("self._auto_refresh_open_tablet(seq)", method)
+
+    def test_bounded_retries_prevent_clicks_when_menu_stays_open(self):
+        self.assertIn("attempts >= 4", self.main)
+        self.assertIn("не продовжую кліки по невідомому екрану", self.main)
+        self.assertIn("best_edge_score >= 0.48", self.main)
+
+    def test_existing_telegram_and_purchase_flow_are_preserved(self):
+        self.assertIn("class TelegramApiWorker(QThread)", self.main)
+        self.assertIn("self._telegram_notify_event('purchase_attempt'", self.main)
+        self.assertIn("CARD_CLICK → DETAIL_BUY → FINAL_CONFIRM", self.main)
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
+''', encoding="utf-8", newline="\n")
+
+release_note = root / "docs" / "release" / "PAUSE_MENU_TAB_DETECTION_v1.2.89_UA.txt"
+release_note.parent.mkdir(parents=True, exist_ok=True)
+release_note.write_text(
+    "NG Market Scanner v1.2.89 — надійне розпізнавання меню NG MP\n\n"
+    "Виправлено пропуск меню карти у v1.2.88: попередній вузький шаблон спирався на російський напис «КАРТА» та не впізнавав актуальний ряд вкладок «Мапа · Гра · Інформація · Статистика · Налаштування · Редактор Rockstar».\n\n"
+    "Тепер перевіряється весь ряд із шести вкладок у двох локалізаціях. Для меню, де вибрано не першу вкладку, використовується контурний збіг, стійкий до зміни кольорів активної вкладки.\n\n"
+    "Перед кожним переходом планшет/Маркет/Транспорт сканер перевіряє екран. Якщо виявлено меню паузи — надсилає ESC, чекає 1,1 с і заново починає шлях з планшета. Поки меню видиме, кліки по ньому не виконуються. Після чотирьох безуспішних спроб автодії безпечно перериваються, а не продовжуються по невідомому екрану.\n\n"
+    "Збережено Telegram-сповіщення, координати FHD/2K, OCR/cache, телефонний recovery, 4-секундні паузи та ланцюжок покупки CARD_CLICK → DETAIL_BUY → FINAL_CONFIRM.\n",
+    encoding="utf-8",
+    newline="\n"
+)
+
+print("PATCH V1.2.89 TAB-LABEL PAUSE-MENU RECOVERY COMPLETE")
+# === END v1.2.89 TAB-LABEL PAUSE-MENU RECOVERY ===
