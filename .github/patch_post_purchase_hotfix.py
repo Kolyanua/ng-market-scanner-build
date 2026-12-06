@@ -4289,13 +4289,13 @@ write(p, test_data)
 p, test_data = read("tests/test_v1286_adaptive_auto_refresh_recovery.py")
 test_data = _v1291_replace_once(
     test_data,
-    '        self.assertIn("mode = \\'down\\' if attempt % 2 == 1 else \\'escape\\'", self.main)\n'
-    '        self.assertIn("self._auto_refresh_open_tablet(sequence_id)", self.main)\n'
-    '        self.assertIn("ESC recovery — вийти зі стану меню", self.main)',
-    '        self.assertIn("mode = \\'down\\'", self.main)\n'
-    '        self.assertNotIn("mode = \\'down\\' if attempt % 2 == 1 else \\'escape\\'", self.main)\n'
-    '        self.assertIn("self._auto_refresh_open_tablet(sequence_id)", self.main)\n'
-    '        self.assertIn("self._ngms_pause_menu_guard(", self.main)',
+    """        self.assertIn("mode = 'down' if attempt % 2 == 1 else 'escape'", self.main)
+        self.assertIn("self._auto_refresh_open_tablet(sequence_id)", self.main)
+        self.assertIn("ESC recovery — вийти зі стану меню", self.main)""",
+    """        self.assertIn("mode = 'down'", self.main)
+        self.assertNotIn("mode = 'down' if attempt % 2 == 1 else 'escape'", self.main)
+        self.assertIn("self._auto_refresh_open_tablet(sequence_id)", self.main)
+        self.assertIn("self._ngms_pause_menu_guard(", self.main)""",
     "replace alternation test with no-toggle recovery contract"
 )
 write(p, test_data)
