@@ -4352,7 +4352,7 @@ for rel in ("tests/test_v1288_pause_map_auto_esc.py", "tests/test_v1289_pause_me
         '        self.assertIn("1100", method)\n'
         '        self.assertIn("self._auto_refresh_open_tablet(seq)", method)',
         '        self.assertIn("self._ngms_pause_menu_guard(sequence_id, continuation, stage_label)", method)\n'
-        '        self.assertIn("self._ngms_pause_menu_esc_attempts = 0", method)'
+        '        self.assertIn("self._ngms_pause_menu_wait_logged = False", method)'
     )
     test_data = test_data.replace(
         '        self.assertIn("if self._ngms_pause_map_menu_visible():", method)\n'
@@ -4403,6 +4403,10 @@ for rel in ("tests/test_v1288_pause_map_auto_esc.py", "tests/test_v1289_pause_me
         test_data = test_data.replace(
             '        self.assertIn("attempts >= 4", self.main)',
             '        self.assertIn("if attempts >= 2:", self.main)'
+        )
+        test_data = test_data.replace(
+            '        self.assertIn("не продовжую кліки по невідомому екрану", self.main)',
+            '        self.assertIn("ESC пропущено — меню не підтверджене", self.main)'
         )
     write(p, test_data)
 
