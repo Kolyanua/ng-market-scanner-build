@@ -4328,9 +4328,11 @@ for rel in ("tests/test_v1288_pause_map_auto_esc.py", "tests/test_v1289_pause_me
         '        self.assertIn("self._ngms_pause_menu_esc_attempts = 0", method)'
     )
     test_data = test_data.replace(
-        '        self.assertIn("mode = \\'escape\\'", self.main)\n',
-        '        self.assertIn("mode = \\'escape\\'", self.main)\n'
-        '        self.assertIn("ESC пропущено — меню не підтверджене", self.main)\n'
+        """        self.assertIn("mode = 'escape'", self.main)
+""",
+        """        self.assertIn("mode = 'escape'", self.main)
+        self.assertIn("ESC пропущено — меню не підтверджене", self.main)
+"""
     )
     test_data = test_data.replace(
         "NG Market Scanner v1.2.89", "NG Market Scanner v1.2.91"
