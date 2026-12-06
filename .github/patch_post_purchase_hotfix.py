@@ -4408,6 +4408,10 @@ for rel in ("tests/test_v1288_pause_map_auto_esc.py", "tests/test_v1289_pause_me
             '        self.assertIn("не продовжую кліки по невідомому екрану", self.main)',
             '        self.assertIn("ESC пропущено — меню не підтверджене", self.main)'
         )
+        test_data = test_data.replace(
+            '        self.assertIn("не продовжую кліки по невідомому екрану", self.main)',
+            '        self.assertIn("ESC пропущено — меню не підтверджене", self.main)'
+        )
     write(p, test_data)
 
 # Move all version checks in release-contract tests to v1.2.91.
