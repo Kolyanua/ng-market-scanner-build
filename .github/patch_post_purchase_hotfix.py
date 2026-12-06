@@ -4018,17 +4018,36 @@ pause_guard_methods = r'''    def _ngms_pause_menu_guard(self, sequence_id, cont
             return
 
         if not self._ngms_pause_map_menu_visible():
-            self._ngms_pause_menu_esc_attempts = 0
-            self._ngms_pause_menu_last_esc_at = 0.0
+            now = time.monotonic()
+            self._ngms_pause_menu_closed_until = max(
+                float(getattr(self, '_ngms_pause_menu_closed_until', 0.0) or 0.0),
+                now + 2.8
+            )
             self._ngms_pause_menu_wait_logged = False
             self.logline(
                 f'AUTO-REFRESH: меню NG MP не видно на повторній перевірці перед етапом «{stage_label}»; '
-                'ESC не надсилаю, продовжую планшет/перевірку ринку.'
+                'ESC не надсилаю, зберігаю cooldown і продовжую планшет/перевірку ринку.'
             )
             continuation(sequence_id)
             return
 
         now = time.monotonic()
+        closed_until = float(getattr(self, '_ngms_pause_menu_closed_until', 0.0) or 0.0)
+        if now < closed_until:
+            delay_ms = max(250, int((closed_until - now) * 1000) + 100)
+            if not bool(getattr(self, '_ngms_pause_menu_wait_logged', False)):
+                self.logline(
+                    'AUTO-REFRESH: щойно підтверджено закриття меню; suppress повторний ESC '
+                    'під час cooldown, навіть якщо один кадр знову схожий на меню.'
+                )
+                self._ngms_pause_menu_wait_logged = True
+            QTimer.singleShot(
+                delay_ms,
+                lambda seq=sequence_id, cont=continuation, label=stage_label:
+                    self._ngms_pause_menu_guard(seq, cont, label)
+            )
+            return
+
         last_esc = float(getattr(self, '_ngms_pause_menu_last_esc_at', 0.0) or 0.0)
         cooldown_seconds = 2.8
         if last_esc and now - last_esc < cooldown_seconds:
@@ -4125,9 +4144,9 @@ new_guard = r'''    def _auto_refresh_guard_phone(self, sequence_id, continuatio
         if self._ngms_pause_map_menu_visible():
             self._ngms_pause_menu_guard(sequence_id, continuation, stage_label)
             return
-        # A fresh screen without the pause menu resets the Escape budget for the next recovery.
-        self._ngms_pause_menu_esc_attempts = 0
-        self._ngms_pause_menu_last_esc_at = 0.0
+        # Do not reset the per-refresh Escape budget on a single clear frame.
+        # The cooldown helper owns when the menu can be considered closed; counters reset
+        # only when a new refresh starts or the transport grid has been confirmed.
         self._ngms_pause_menu_wait_logged = False
 
         try:
@@ -4230,6 +4249,23 @@ retry_method_new, retry_subs = escape_pattern.subn(new_escape_branch, retry_meth
 if retry_subs != 1:
     raise RuntimeError("v1.2.91 could not replace recovery ESC branch: " + str(retry_subs))
 data = data[:retry_start] + retry_method_new + data[retry_end:]
+write(p, data)
+
+# Reset the pause-menu Escape budget only at refresh start and after the real Transport grid is confirmed.
+import re as _v1291_state_re
+data, _v1291_state_reset_count = _v1291_state_re.subn(
+    r"(?m)^([ ]*)self\._ngms_pause_menu_recovery_attempts = 0$",
+    lambda match: (
+        match.group(0) + "\n"
+        + match.group(1) + "self._ngms_pause_menu_esc_attempts = 0\n"
+        + match.group(1) + "self._ngms_pause_menu_last_esc_at = 0.0\n"
+        + match.group(1) + "self._ngms_pause_menu_closed_until = 0.0\n"
+        + match.group(1) + "self._ngms_pause_menu_wait_logged = False"
+    ),
+    data
+)
+if _v1291_state_reset_count < 2:
+    raise RuntimeError("v1.2.91 expected Escape-budget reset at both refresh start and confirmed market return; found " + str(_v1291_state_reset_count))
 write(p, data)
 
 # Update release title/startup log and official builder guard.
