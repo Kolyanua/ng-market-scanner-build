@@ -4337,6 +4337,37 @@ for rel in ("tests/test_v1288_pause_map_auto_esc.py", "tests/test_v1289_pause_me
     test_data = test_data.replace(
         "NG Market Scanner v1.2.89", "NG Market Scanner v1.2.91"
     ).replace("NG Market Scanner v1.2.88", "NG Market Scanner v1.2.91")
+
+    if rel == "tests/test_v1288_pause_map_auto_esc.py":
+        test_data = test_data.replace(
+            '        self.assertIn("не продовжую кліки по невідомому екрану", self.main)\n'
+            '        self.assertIn("self._abort_auto_refresh_sequence(", self.main)\n'
+            '        self.assertIn("безпечні кліки не виконувалися", self.main.lower())',
+            '        self.assertIn("mode = \\'down\\'", self.main)\n'
+            '        self.assertIn("cooldown_seconds = 2.8", self.main)\n'
+            '        self.assertIn("if attempts >= 2:", self.main)'
+        )
+        test_data = test_data.replace(
+            '        self.assertIn("натискаю ESC, потім заново відкрию планшет", guard)\n'
+            '        self.assertIn("lambda seq=sequence_id: self._auto_refresh_open_tablet(seq)", guard)\n'
+            '        self.assertIn("спроба {attempts}/4", guard)',
+            '        self.assertIn("self._ngms_pause_menu_guard(sequence_id, continuation, stage_label)", guard)\n'
+            '        self.assertIn("cooldown_seconds = 2.8", self.main)\n'
+            '        self.assertIn("self._ngms_pause_menu_recheck(seq, cont, label)", self.main)'
+        )
+    elif rel == "tests/test_v1289_pause_menu_tab_detection.py":
+        test_data = test_data.replace(
+            '        self.assertIn("Карта/Мапа", self.main)\n'
+            '        self.assertIn("Статистика", self.main)\n'
+            '        self.assertIn("Редактор Rockstar", self.main)',
+            '        self.assertIn("six tab labels (Map, Game, Information,", self.main)\n'
+            '        self.assertIn("labeled-tab-strip", self.main)\n'
+            '        self.assertIn("another pause tab may be selected", self.main)'
+        )
+        test_data = test_data.replace(
+            '        self.assertIn("attempts >= 4", self.main)',
+            '        self.assertIn("if attempts >= 2:", self.main)'
+        )
     write(p, test_data)
 
 # Move all version checks in release-contract tests to v1.2.91.
