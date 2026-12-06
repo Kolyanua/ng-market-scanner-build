@@ -4340,20 +4340,20 @@ for rel in ("tests/test_v1288_pause_map_auto_esc.py", "tests/test_v1289_pause_me
 
     if rel == "tests/test_v1288_pause_map_auto_esc.py":
         test_data = test_data.replace(
-            '        self.assertIn("не продовжую кліки по невідомому екрану", self.main)\n'
-            '        self.assertIn("self._abort_auto_refresh_sequence(", self.main)\n'
-            '        self.assertIn("безпечні кліки не виконувалися", self.main.lower())',
-            '        self.assertIn("mode = \\'down\\'", self.main)\n'
-            '        self.assertIn("cooldown_seconds = 2.8", self.main)\n'
-            '        self.assertIn("if attempts >= 2:", self.main)'
+            """        self.assertIn("не продовжую кліки по невідомому екрану", self.main)
+        self.assertIn("self._abort_auto_refresh_sequence(", self.main)
+        self.assertIn("безпечні кліки не виконувалися", self.main.lower())""",
+            """        self.assertIn("mode = 'down'", self.main)
+        self.assertIn("cooldown_seconds = 2.8", self.main)
+        self.assertIn("if attempts >= 2:", self.main)"""
         )
         test_data = test_data.replace(
-            '        self.assertIn("натискаю ESC, потім заново відкрию планшет", guard)\n'
-            '        self.assertIn("lambda seq=sequence_id: self._auto_refresh_open_tablet(seq)", guard)\n'
-            '        self.assertIn("спроба {attempts}/4", guard)',
-            '        self.assertIn("self._ngms_pause_menu_guard(sequence_id, continuation, stage_label)", guard)\n'
-            '        self.assertIn("cooldown_seconds = 2.8", self.main)\n'
-            '        self.assertIn("self._ngms_pause_menu_recheck(seq, cont, label)", self.main)'
+            """        self.assertIn("натискаю ESC, потім заново відкрию планшет", guard)
+        self.assertIn("lambda seq=sequence_id: self._auto_refresh_open_tablet(seq)", guard)
+        self.assertIn("спроба {attempts}/4", guard)""",
+            """        self.assertIn("self._ngms_pause_menu_guard(sequence_id, continuation, stage_label)", guard)
+        self.assertIn("cooldown_seconds = 2.8", self.main)
+        self.assertIn("self._ngms_pause_menu_recheck(seq, cont, label)", self.main)"""
         )
     elif rel == "tests/test_v1289_pause_menu_tab_detection.py":
         test_data = test_data.replace(
