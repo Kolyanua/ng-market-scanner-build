@@ -3989,3 +3989,437 @@ release_note.write_text(
 
 print("PATCH V1.2.90 CANDIDATE-BOUND PURCHASE SAFETY COMPLETE")
 # === END v1.2.90 CANDIDATE-BOUND PURCHASE SAFETY ===
+
+
+# === BEGIN v1.2.91 ESC-COOLDOWN MARKET RECOVERY ===
+# Fix a repeated-Escape toggle loop during post-Market refresh.
+# Root cause: the generic unknown-state retry alternated DOWN and ESC every timeout, while
+# the pause-menu detector could also emit another ESC during the same navigation sequence.
+# New invariant: unknown state is DOWN-first only; Escape is allowed only on a positive menu
+# detection, cooled down, and at most twice until the screen is positively seen without the menu.
+p, data = read("main.py")
+
+def _v1291_replace_once(data, before, after, label):
+    count = data.count(before)
+    if count == 0 and after in data:
+        print("ALREADY SET v1.2.91 " + label)
+        return data
+    if count != 1:
+        raise RuntimeError("v1.2.91 refused ambiguous patch for " + label + ": " + str(count) + " matches")
+    print("PATCHED v1.2.91 " + label)
+    return data.replace(before, after, 1)
+
+pause_guard_methods = r'''    def _ngms_pause_menu_guard(self, sequence_id, continuation, stage_label):
+        """Close the pause menu without toggling Escape repeatedly."""
+        if not self._auto_refresh_context_is_safe(sequence_id):
+            self._abort_auto_refresh_sequence(
+                'під час відновлення змінився фокус гри або розмір екрана; безпечні кліки не виконувалися'
+            )
+            return
+
+        if not self._ngms_pause_map_menu_visible():
+            self._ngms_pause_menu_esc_attempts = 0
+            self._ngms_pause_menu_last_esc_at = 0.0
+            self._ngms_pause_menu_wait_logged = False
+            self.logline(
+                f'AUTO-REFRESH: меню NG MP не видно на повторній перевірці перед етапом «{stage_label}»; '
+                'ESC не надсилаю, продовжую планшет/перевірку ринку.'
+            )
+            continuation(sequence_id)
+            return
+
+        now = time.monotonic()
+        last_esc = float(getattr(self, '_ngms_pause_menu_last_esc_at', 0.0) or 0.0)
+        cooldown_seconds = 2.8
+        if last_esc and now - last_esc < cooldown_seconds:
+            delay_ms = max(250, int((cooldown_seconds - (now - last_esc)) * 1000) + 100)
+            if not bool(getattr(self, '_ngms_pause_menu_wait_logged', False)):
+                self.logline(
+                    'AUTO-REFRESH: після ESC ще перевіряю закриття меню; повторний ESC у cooldown '
+                    'заборонено, щоб не відкрити карту знову.'
+                )
+                self._ngms_pause_menu_wait_logged = True
+            QTimer.singleShot(
+                delay_ms,
+                lambda seq=sequence_id, cont=continuation, label=stage_label:
+                    self._ngms_pause_menu_guard(seq, cont, label)
+            )
+            return
+
+        attempts = int(getattr(self, '_ngms_pause_menu_esc_attempts', 0))
+        if attempts >= 2:
+            if not bool(getattr(self, '_ngms_pause_menu_wait_logged', False)):
+                self.logline(
+                    'AUTO-REFRESH: меню лишається неоднозначним після двох ESC; '
+                    'більше клавіш не надсилаю. Через 1,5 с повторно перевірю екран без кліків.'
+                )
+                self._ngms_pause_menu_wait_logged = True
+            QTimer.singleShot(
+                1500,
+                lambda seq=sequence_id, cont=continuation, label=stage_label:
+                    self._ngms_pause_menu_guard(seq, cont, label)
+            )
+            return
+
+        attempts += 1
+        self._ngms_pause_menu_esc_attempts = attempts
+        self._ngms_pause_menu_last_esc_at = now
+        self._ngms_pause_menu_wait_logged = False
+        score = float(getattr(self, '_ngms_pause_menu_match_score', 0.0) or 0.0)
+        mode = str(getattr(self, '_ngms_pause_menu_match_mode', 'tabs'))
+        self.logline(
+            f'AUTO-REFRESH: меню NG MP підтверджено за панеллю вкладок '
+            f'(режим={mode}, score={score:.2f}); ESC {attempts}/2, '
+            'після клавіші перевірю екран і не натискатиму ESC повторно одразу.'
+        )
+        self._auto_refresh_run_step(
+            sequence_id,
+            f'ESC — закрити підтверджене меню NG MP ({attempts}/2)',
+            lambda seq=sequence_id: self._auto_refresh_send_key(seq, 0x1B),
+            1400,
+            lambda seq=sequence_id, cont=continuation, label=stage_label:
+                self._ngms_pause_menu_recheck(seq, cont, label)
+        )
+
+    def _ngms_pause_menu_recheck(self, sequence_id, continuation, stage_label):
+        """Re-check the live screen after Escape before sending any further navigation input."""
+        if not self._auto_refresh_context_is_safe(sequence_id):
+            self._abort_auto_refresh_sequence(
+                'під час перевірки після ESC змінився фокус/розмір екрана; безпечні кліки не виконувалися'
+            )
+            return
+        if self._ngms_pause_map_menu_visible():
+            self.logline(
+                'AUTO-REFRESH: меню ще визначається після ESC; чекаю cooldown і нову перевірку, '
+                'не чергую відкриття/закриття меню.'
+            )
+            QTimer.singleShot(
+                1100,
+                lambda seq=sequence_id, cont=continuation, label=stage_label:
+                    self._ngms_pause_menu_guard(seq, cont, label)
+            )
+            return
+
+        self._ngms_pause_menu_esc_attempts = 0
+        self._ngms_pause_menu_last_esc_at = 0.0
+        self._ngms_pause_menu_wait_logged = False
+        self.logline(
+            'AUTO-REFRESH: меню закрите; повторний ESC не потрібен. Продовжую з відкриття планшета/перевірки ринку.'
+        )
+        continuation(sequence_id)
+
+'''
+guard_pattern = re.compile(
+    r"(?ms)^    def _auto_refresh_guard_phone\(self, sequence_id, continuation, stage_label\):.*?(?=^    def _auto_refresh_open_tablet\(self, sequence_id\):)"
+)
+guard_match = guard_pattern.search(data)
+if not guard_match:
+    raise RuntimeError("v1.2.91 could not locate existing guarded tablet navigation")
+# Replace the prior guard but preserve the phone-overlay recovery after the new menu guard.
+new_guard = r'''    def _auto_refresh_guard_phone(self, sequence_id, continuation, stage_label):
+        """Guard tablet/market actions against the NG MP pause menu and phone overlay."""
+        if not self._auto_refresh_context_is_safe(sequence_id):
+            self._abort_auto_refresh_sequence('перед дією змінився фокус гри або розмір екрана')
+            return
+
+        if self._ngms_pause_map_menu_visible():
+            self._ngms_pause_menu_guard(sequence_id, continuation, stage_label)
+            return
+        # A fresh screen without the pause menu resets the Escape budget for the next recovery.
+        self._ngms_pause_menu_esc_attempts = 0
+        self._ngms_pause_menu_last_esc_at = 0.0
+        self._ngms_pause_menu_wait_logged = False
+
+        try:
+            core = load_external_scan_core()
+            probe = core.probe_market_return_state(
+                dict(self.settings.get('grid') or {}), target_hwnd=self._auto_refresh_target_hwnd)
+        except Exception as exc:
+            probe = {'state': 'unknown', 'reason': f'{type(exc).__name__}: {exc}'}
+        state = str((probe or {}).get('state') or 'unknown')
+        if state == 'phone':
+            self._auto_refresh_phone_recovery_attempts = int(getattr(self, '_auto_refresh_phone_recovery_attempts', 0)) + 1
+            if self._auto_refresh_phone_recovery_attempts > 3:
+                self._abort_auto_refresh_sequence('вікно телефона залишилося видимим після трьох ESC; зупинився без кліків по невідомому екрану')
+                return
+            evidence = (probe or {}).get('phone_popup') or {}
+            self.logline(
+                f'AUTO-REFRESH: розпізнано вікно телефона перед етапом «{stage_label}» '
+                f'(score={evidence.get("score", 0.0)}); натискаю ESC і повторно перевіряю екран.'
+            )
+            self._auto_refresh_run_step(
+                sequence_id, 'ESC — закрити розпізнане вікно телефона',
+                lambda: self._auto_refresh_send_key(sequence_id, 0x1B), 420,
+                lambda seq=sequence_id: self._auto_refresh_guard_phone(seq, continuation, stage_label))
+            return
+        self._auto_refresh_phone_recovery_attempts = 0
+        continuation(sequence_id)
+
+'''
+data = guard_pattern.sub(new_guard, data, count=1)
+# Insert the shared cooldown/recheck helper immediately before the guard method.
+guard_anchor = "    def _auto_refresh_guard_phone(self, sequence_id, continuation, stage_label):\n"
+if "def _ngms_pause_menu_guard(self, sequence_id, continuation, stage_label):" not in data:
+    if data.count(guard_anchor) != 1:
+        raise RuntimeError("v1.2.91 could not safely insert Escape cooldown methods")
+    data = data.replace(guard_anchor, pause_guard_methods + guard_anchor, 1)
+else:
+    print("ALREADY SET v1.2.91 Escape cooldown helper")
+write(p, data)
+
+# Route the gate's pause-menu branch through the same cooldown rather than sending an immediate ESC.
+p, data = read("main.py")
+gate_start = data.index("    def _auto_refresh_begin_market_gate(self, sequence_id):")
+gate_end = data.find("\n    def ", gate_start + 8)
+if gate_end < 0:
+    gate_end = len(data)
+gate_method = data[gate_start:gate_end]
+gate_branch_pattern = re.compile(
+    r"(?ms)^            if self\._ngms_pause_map_menu_visible\(\):\n"
+    r"                attempts = int\(getattr\(self, '_ngms_pause_menu_recovery_attempts', 0\)\).*?"
+    r"^                self\.logline\('AUTO-REFRESH: меню карти лишається після трьох прямих спроб; переходжу до штатного відновлення\.'\)\n"
+)
+new_gate_branch = (
+    "            if self._ngms_pause_map_menu_visible():\n"
+    "                self.logline('AUTO-REFRESH: меню NG MP на gate; передаю у спільний ESC-cooldown guard.')\n"
+    "                self._ngms_pause_menu_guard(\n"
+    "                    sequence_id, self._auto_refresh_open_tablet, 'перевірка повернення до ринку'\n"
+    "                )\n"
+    "                return\n"
+)
+gate_method_new, gate_subs = gate_branch_pattern.subn(new_gate_branch, gate_method, count=1)
+if gate_subs != 1:
+    raise RuntimeError("v1.2.91 could not replace gate pause-menu branch: " + str(gate_subs))
+data = data[:gate_start] + gate_method_new + data[gate_end:]
+write(p, data)
+print("PATCHED v1.2.91 gate menu handling through the shared Escape cooldown")
+
+# Remove timer-based ESC alternation for unknown screens: unknown means DOWN-first only.
+p, data = read("main.py")
+old_mode = "mode = 'down' if attempt % 2 == 1 else 'escape'"
+mode_count = data.count(old_mode)
+if mode_count < 1:
+    if "mode = 'down'" not in data:
+        raise RuntimeError("v1.2.91 could not locate generic alternating recovery mode")
+else:
+    data = data.replace(old_mode, "mode = 'down'")
+    print("PATCHED v1.2.91 remove DOWN/ESC alternation at " + str(mode_count) + " recovery site(s)")
+
+# The recovery branch is allowed to use Escape only when the pause menu is positively detected now,
+# not merely because an older retry counter reached an even number.
+retry_start = data.index("    def _auto_refresh_retry_gate_navigation(self, sequence_id, mode):")
+retry_end = data.find("\n    def ", retry_start + 8)
+if retry_end < 0:
+    retry_end = len(data)
+retry_method = data[retry_start:retry_end]
+escape_pattern = re.compile(
+    r"(?ms)^        if mode == 'escape':\n.*?^            return\n"
+)
+new_escape_branch = (
+    "        if mode == 'escape':\n"
+    "            if not self._ngms_pause_map_menu_visible():\n"
+    "                self.logline('AUTO-REFRESH RECOVERY: ESC пропущено — меню не підтверджене; продовжую DOWN-first.')\n"
+    "                self._auto_refresh_open_tablet(sequence_id)\n"
+    "                return\n"
+    "            self._ngms_pause_menu_guard(\n"
+    "                sequence_id, self._auto_refresh_open_tablet, 'повторне відновлення ринку'\n"
+    "            )\n"
+    "            return\n"
+)
+retry_method_new, retry_subs = escape_pattern.subn(new_escape_branch, retry_method, count=1)
+if retry_subs != 1:
+    raise RuntimeError("v1.2.91 could not replace recovery ESC branch: " + str(retry_subs))
+data = data[:retry_start] + retry_method_new + data[retry_end:]
+write(p, data)
+
+# Update release title/startup log and official builder guard.
+p, data = read("main.py")
+data = _v1291_replace_once(
+    data,
+    "self.setWindowTitle('NG Market Scanner v1.2.90 — CANDIDATE-BOUND PURCHASE SAFETY + TAB-LABEL RECOVERY / Full HD / 2K')",
+    "self.setWindowTitle('NG Market Scanner v1.2.91 — ESC-COOLDOWN RECOVERY + CANDIDATE-BOUND PURCHASE SAFETY / Full HD / 2K')",
+    "set v1.2.91 app title"
+)
+data = _v1291_replace_once(
+    data,
+    "NG Market Scanner v1.2.90 — CANDIDATE-BOUND PURCHASE SAFETY + TAB-LABEL PAUSE-MENU RECOVERY.",
+    "NG Market Scanner v1.2.91 — ESC-COOLDOWN RECOVERY + CANDIDATE-BOUND PURCHASE SAFETY.",
+    "update v1.2.91 startup diagnostic"
+)
+write(p, data)
+
+p, builder = read("build_single_exe_internal.bat")
+builder = _v1291_replace_once(
+    builder,
+    'findstr /C:"NG Market Scanner v1.2.90" main.py >nul',
+    'findstr /C:"NG Market Scanner v1.2.91" main.py >nul',
+    "accept v1.2.91 source title"
+)
+builder = _v1291_replace_once(
+    builder,
+    "echo [ERROR] Main source is not the v1.2.90 candidate-bound purchase safety and tab-label recovery release.",
+    "echo [ERROR] Main source is not the v1.2.91 Escape-cooldown market recovery and candidate-bound purchase safety release.",
+    "update build guard diagnostic"
+)
+write(p, builder)
+
+# Fix two pre-existing test contracts that v1.2.90 changed legitimately but left stale.
+p, test_data = read("tests/test_v1266_market_preflight_flow.py")
+old_assertion = '        self.assertIn("validator = self._build_direct_detail_validator(candidate) if direct_mode else None", start)'
+new_assertion = (
+    '        self.assertIn("self._build_direct_detail_validator(candidate) if direct_mode", start)\n'
+    '        self.assertIn("self._build_candidate_detail_validator(candidate)", start)'
+)
+if old_assertion in test_data:
+    test_data = test_data.replace(old_assertion, new_assertion, 1)
+elif new_assertion not in test_data:
+    raise RuntimeError("v1.2.91 could not update the legacy preflight-validator test contract")
+write(p, test_data)
+
+p, test_data = read("tests/test_v1259_parallel_detail_fastpath.py")
+old_title_assertion = "setWindowTitle('NG Market Scanner v1.2.90 — TAB-LABEL PAUSE-MENU"
+new_title_assertion = "setWindowTitle('NG Market Scanner v1.2.91 — ESC-COOLDOWN RECOVERY"
+if old_title_assertion in test_data:
+    test_data = test_data.replace(old_title_assertion, new_title_assertion)
+elif new_title_assertion not in test_data:
+    raise RuntimeError("v1.2.91 could not update stale release-title assertion")
+write(p, test_data)
+
+# Update previous tests to assert the new no-toggle recovery invariant.
+p, test_data = read("tests/test_v1286_adaptive_auto_refresh_recovery.py")
+test_data = _v1291_replace_once(
+    test_data,
+    '        self.assertIn("mode = \\'down\\' if attempt % 2 == 1 else \\'escape\\'", self.main)\n'
+    '        self.assertIn("self._auto_refresh_open_tablet(sequence_id)", self.main)\n'
+    '        self.assertIn("ESC recovery — вийти зі стану меню", self.main)',
+    '        self.assertIn("mode = \\'down\\'", self.main)\n'
+    '        self.assertNotIn("mode = \\'down\\' if attempt % 2 == 1 else \\'escape\\'", self.main)\n'
+    '        self.assertIn("self._auto_refresh_open_tablet(sequence_id)", self.main)\n'
+    '        self.assertIn("self._ngms_pause_menu_guard(", self.main)',
+    "replace alternation test with no-toggle recovery contract"
+)
+write(p, test_data)
+
+# Update the v1.2.88/89 menu tests: Escape is centralized and guarded, not fired directly from each branch.
+for rel in ("tests/test_v1288_pause_map_auto_esc.py", "tests/test_v1289_pause_menu_tab_detection.py"):
+    p, test_data = read(rel)
+    test_data = test_data.replace(
+        '        self.assertIn("ESC — закрити меню карти та відкрити планшет", self.main)\n'
+        '        self.assertIn("lambda seq=sequence_id: self._auto_refresh_send_key(seq, 0x1B)", self.main)\n'
+        '        self.assertIn("1100, self._auto_refresh_open_tablet", self.main)',
+        '        self.assertIn("def _ngms_pause_menu_guard(self, sequence_id, continuation, stage_label):", self.main)\n'
+        '        self.assertIn("cooldown_seconds = 2.8", self.main)\n'
+        '        self.assertIn("self._ngms_pause_menu_recheck(seq, cont, label)", self.main)'
+    )
+    test_data = test_data.replace(
+        '        self.assertIn("0x1B", method)\n'
+        '        self.assertIn("1100", method)\n'
+        '        self.assertIn("self._auto_refresh_open_tablet(seq)", method)',
+        '        self.assertIn("self._ngms_pause_menu_guard(sequence_id, continuation, stage_label)", method)\n'
+        '        self.assertIn("self._ngms_pause_menu_esc_attempts = 0", method)'
+    )
+    test_data = test_data.replace(
+        '        self.assertIn("if self._ngms_pause_map_menu_visible():", method)\n'
+        '        self.assertIn("0x1B", method)\n'
+        '        self.assertIn("1100", method)\n'
+        '        self.assertIn("self._auto_refresh_open_tablet(seq)", method)',
+        '        self.assertIn("if self._ngms_pause_map_menu_visible():", method)\n'
+        '        self.assertIn("self._ngms_pause_menu_guard(sequence_id, continuation, stage_label)", method)\n'
+        '        self.assertIn("self._ngms_pause_menu_esc_attempts = 0", method)'
+    )
+    test_data = test_data.replace(
+        '        self.assertIn("mode = \\'escape\\'", self.main)\n',
+        '        self.assertIn("mode = \\'escape\\'", self.main)\n'
+        '        self.assertIn("ESC пропущено — меню не підтверджене", self.main)\n'
+    )
+    test_data = test_data.replace(
+        "NG Market Scanner v1.2.89", "NG Market Scanner v1.2.91"
+    ).replace("NG Market Scanner v1.2.88", "NG Market Scanner v1.2.91")
+    write(p, test_data)
+
+# Move all version checks in release-contract tests to v1.2.91.
+for rel in (
+    "tests/test_v1259_parallel_detail_fastpath.py",
+    "tests/test_v1284_post_purchase_4s_tablet_refresh.py",
+    "tests/test_v1286_adaptive_auto_refresh_recovery.py",
+    "tests/test_v1287_telegram_notifications.py",
+    "tests/test_v1288_pause_map_auto_esc.py",
+    "tests/test_v1289_pause_menu_tab_detection.py",
+    "tests/test_v1290_candidate_bound_purchase_safety.py",
+):
+    p, test_data = read(rel)
+    test_data = test_data.replace("NG Market Scanner v1.2.90", "NG Market Scanner v1.2.91")
+    write(p, test_data)
+
+# Update release metadata.
+for rel, contents in (
+    ("VERSION", "1.2.91\n"),
+    ("docs/release/VERSION.txt", "NG Market Scanner v1.2.91 — ESC-COOLDOWN MARKET RECOVERY + CANDIDATE-BOUND PURCHASE SAFETY\n"),
+):
+    version_path = root / rel
+    if version_path.is_file():
+        version_path.write_text(contents, encoding="utf-8", newline="\n")
+
+test_path = root / "tests" / "test_v1291_escape_cooldown_recovery.py"
+test_path.write_text(r'''import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+
+class EscapeCooldownRecoveryTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.main = (ROOT / "main.py").read_text(encoding="utf-8")
+        cls.builder = (ROOT / "build_single_exe_internal.bat").read_text(encoding="utf-8")
+
+    def test_unknown_state_recovery_no_longer_alternates_escape(self):
+        self.assertIn("mode = 'down'", self.main)
+        self.assertNotIn("mode = 'down' if attempt % 2 == 1 else 'escape'", self.main)
+        self.assertIn("ESC пропущено — меню не підтверджене", self.main)
+
+    def test_escape_is_cooldown_limited_and_attempt_bounded(self):
+        self.assertIn("cooldown_seconds = 2.8", self.main)
+        self.assertIn("if attempts >= 2:", self.main)
+        self.assertIn("self._ngms_pause_menu_esc_attempts = 0", self.main)
+        self.assertIn("self._ngms_pause_menu_recheck(seq, cont, label)", self.main)
+
+    def test_menu_recovery_rechecks_before_continuing_tablet_navigation(self):
+        helper = self.main[self.main.index("def _ngms_pause_menu_guard(self, sequence_id, continuation, stage_label):"):
+                           self.main.index("def _auto_refresh_guard_phone(self, sequence_id, continuation, stage_label):")]
+        self.assertIn("self._ngms_pause_map_menu_visible()", helper)
+        self.assertIn("self._auto_refresh_send_key(seq, 0x1B)", helper)
+        self.assertIn("self._ngms_pause_menu_recheck(seq, cont, label)", helper)
+        self.assertIn("меню закрите; повторний ESC не потрібен", helper)
+
+    def test_gate_and_pre_action_guard_share_one_escape_policy(self):
+        gate = self.main[self.main.index("def _auto_refresh_begin_market_gate(self, sequence_id):"):
+                         self.main.index("def _", self.main.index("def _auto_refresh_begin_market_gate(self, sequence_id):") + 8)]
+        self.assertIn("self._ngms_pause_menu_guard(", gate)
+        guard = self.main[self.main.index("def _auto_refresh_guard_phone(self, sequence_id, continuation, stage_label):"):
+                          self.main.index("def _auto_refresh_open_tablet(self, sequence_id):")]
+        self.assertIn("self._ngms_pause_menu_guard(sequence_id, continuation, stage_label)", guard)
+
+    def test_purchase_safety_and_scan_detection_are_preserved(self):
+        self.assertIn("def _build_candidate_detail_validator(self, candidate):", self.main)
+        self.assertIn("fast_coordinate_flow = False", self.main)
+        self.assertIn("cache_valid and not self.fast_candidate_mode", (ROOT / "scanner_core.py").read_text(encoding="utf-8"))
+        self.assertIn("NG Market Scanner v1.2.91", self.main)
+        self.assertIn("NG Market Scanner v1.2.91", self.builder)
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
+''', encoding="utf-8", newline="\n")
+
+release_note = root / "docs" / "release" / "ESC_COOLDOWN_MARKET_RECOVERY_v1.2.91_UA.txt"
+release_note.parent.mkdir(parents=True, exist_ok=True)
+release_note.write_text(
+    "NG Market Scanner v1.2.91 — захист від циклу ESC під час оновлення ринку\n\n"
+    "У старій логіці після тайм-ауту невідомий стан міг чергувати DOWN-first та ESC-first кожні 12 секунд. Окремий gate і pre-action guard також могли натиснути ESC двічі під час одного відновлення. Оскільки ESC у GTA то закриває, то відкриває меню паузи, це могло зациклити відновлення й зупинити сканування.\n\n"
+    "Виправлення: загальний невідомий стан більше не перемикається на ESC автоматично — повторна спроба завжди починається з DOWN-first. ESC допускається лише після позитивного розпізнавання меню NG MP, з cooldown 2,8 секунди, подальшою повторною перевіркою екрана та максимум двома спробами, доки меню не буде побачено закритим. Gate, навігаційний guard і timeout-recovery використовують одну політику; відсутній ESC не підміняється сліпим кліком по меню. Якщо стан лишається неоднозначним, програма очікує й перевіряє екран без безкінечного перемикання ESC.\n\n"
+    "Збережено розпізнавання вкладок меню, OCR/cache і відбір кандидатів, захист покупки моделі/ціни/знижки, Telegram-сповіщення, паузи після покупки та координати FHD/2K.\n",
+    encoding="utf-8",
+    newline="\n"
+)
+
+print("PATCH V1.2.91 ESC-COOLDOWN MARKET RECOVERY COMPLETE")
+# === END v1.2.91 ESC-COOLDOWN MARKET RECOVERY ===
